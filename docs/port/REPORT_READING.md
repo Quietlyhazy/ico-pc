@@ -134,7 +134,7 @@ read from this input (...)` while the others still run.
    ([ANDROID_DIAGNOSTICS.md](ANDROID_DIAGNOSTICS.md#the-live-picture-check)): each picture kept in
    play with what was in flight, each one's verdict against its quiet redraw, a difference's why,
    and the check's end with the stages it checked and those seen with none; and the flicker
-   watch's lines ([ANDROID_DIAGNOSTICS.md](ANDROID_DIAGNOSTICS.md#the-flicker-watch)): its start,
+   watch's lines ([ANDROID_DIAGNOSTICS_FLICKER.md](ANDROID_DIAGNOSTICS_FLICKER.md#the-flicker-watch)): its start,
    each event (its frame and stage, the tiles' box, the jump's size and length, where the jump and
    the return fall against the ticks, what became of its picture), each stage visit's events
    line, the 10 s counts summed over the log (pictures watched and not, jumps armed and past the
@@ -290,6 +290,7 @@ A wording change in any of these forms fails the `report_read` test, whose fixtu
 | `<backend>: <GPU> (<API> <version>; device <id>; driver <driver>); ...` | the backend's device line | the GPU and driver, before the summary |
 | `window: device: <text>` | Android's device line | the device |
 | `window: Graphics API <api>`, `video: <preset> preset: ...`, `window: display refresh: <hz> Hz, <w>x<h>` | `window_host.c`, `video_options.c`, `display_rate.c` | API, video, display |
+| `video: effects switched off: <names or none>` | `video_options.c` | every Effects row that is off, at the start and when the set changes, whatever the preset |
 | `ico_pc: playing <serial> (<words>)`, `ico_pc: disc <serial> (<words>)` | the disc's start lines | the disc |
 | `ico_pc: AppImage ...`, `ico_pc: start: the AppImage's files noted for the exit: ...` | `main_host.c`, `exit_bus.c` | an AppImage |
 | `ico_pc: heartbeat <s> s \| vsync <n>, tick <n>, stage <n> ...` | `diag_host.c` | a block's time and stage |

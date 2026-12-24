@@ -281,6 +281,14 @@ the suites per backend are [TESTING.md](TESTING.md)'s.
   `programs.glescache` written, the old file and its `.tmp` removed), the file as written two
   builds ago (the entries nothing used since dropped at the write), the start after it (this
   build's programs alone); four programs on OpenGL, six on OpenGL ES (the padded pairs).
+- `rhi_gl_current_test.c`: how an OpenGL compile thread's context goes current
+  (`port/rhi/gl/gl_current.c`, [RHI_GL_COMPILES.md](RHI_GL_COMPILES.md)) on a fake of SDL's
+  make-current that keeps SDL's one flag (set by an EGL context, never cleared) and whose GLX
+  driver counts a NULL window as the fault: a GLX context made after an OpenGL ES one goes
+  current on its window and is never asked without a surface, an EGL context with the
+  surfaceless form goes current without one, an EGL driver that says yes and releases the
+  context falls to the window, the EGL version and extension list are read as whole words
+  (`rhi_gl_current`).
 - `rhi_gl_cpu_clock_test.c`: the OpenGL compile limit's progress rule
   (`port/rhi/gl/gl_cpu_clock.c`, [RHI_GL_COMPILES.md](RHI_GL_COMPILES.md)) on made-up clocks: a compile on the
   CPU never given up on, a blocked one given up on at the limit, also while the process's other
@@ -325,7 +333,12 @@ the suites per backend are [TESTING.md](TESTING.md)'s.
  `rhi_adapter_match_test.c`: the `[video] adapter` rules (`port/rhi/rhi_adapter.c`): the exact
   name's index, the first of two equal names, no match for another case, a part of a name, a
   longer name, `""`, NULL or a NULL entry; the device-list text with and without scores, the
-  unsuitable reasons, a short buffer cut (`rhi_adapter_match`).
+  unsuitable reasons, a short buffer cut; issue 243: Automatic's refusal of a software pick
+  (`rhi_adapter_refuse_software`: a software-only list's pick refused under the switch, not with
+  the switch off, not for a device named, not past the list; beside a graphics chip the chip
+  picked and kept), the software renderer names (`rhi_soft_name`: llvmpipe, softpipe, lavapipe,
+  SwiftShader in any case, WARP's and GDI's; not Intel, virgl or Adreno), the passed-over note
+  taken once and the device's note (`rhi_adapter_match`; links `rhi_start_note.c`).
 - `rhi_backend_select_test.c`: the dispatcher's backend selection (`port/rhi/rhi_backend.c`) over
   fake backend tables, CPU only, compiled with every backend's table (`rhi_backend_select`) and
   with OpenGL ES's alone (`rhi_backend_select_es_only`): the names in order with `opengles` last,

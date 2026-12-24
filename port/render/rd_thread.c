@@ -422,16 +422,22 @@ static void runTramp(Tramp *t, bool picture)
         }
         ulk();
         if (picture && t->handed) {
-            if (t->busy != NULL) {
+            if (t->busy == &s_picBusy) {
                 __atomic_store_n(&s_picAhead, 1, __ATOMIC_RELEASE);
             }
             slotAhead(); /* the next picture's slot, the hand-over ended */
             roomAhead(); /* and its room in the present queue */
         }
         if (t->busy != NULL) {
-            __atomic_store_n(&s_picAhead, 0, __ATOMIC_RELEASE);
-            /* the last read of t: the game thread may post the next
-               picture into it from here */
+            if (t->busy == &s_picBusy) {
+                __atomic_store_n(&s_picAhead, 0, __ATOMIC_RELEASE);
+            } else if (s_testHook) {
+                s_testHook(RD_THREAD_HOOK_POST_END);
+            }
+            /* the last read of t and the job's last step on this thread
+               (the overlay's hand-over was dropped above): the game
+               thread may post the next picture, or the next late movie
+               field (rd__render_post), into it from here */
             __atomic_store_n(t->busy, 0, __ATOMIC_RELEASE);
         }
     }
@@ -858,6 +864,19 @@ bool rd__render_call(void (*fn)(void *arg), void *arg)
     }
     Tramp t = {fn, arg, false, NULL};
     return s_host.post(s_host.user, callTramp, &t, false, true);
+}
+
+/* the one call posted and not waited for (rd__render_post): its record
+   outlives the caller's stack */
+static Tramp s_postTramp;
+
+bool rd__render_post(void (*fn)(void *arg), void *arg, int *busy)
+{
+    if (!s_on || t_onR) {
+        return false;
+    }
+    s_postTramp = (Tramp){fn, arg, false, busy};
+    return s_host.post(s_host.user, callTramp, &s_postTramp, false, false);
 }
 
 /* ---------------------------------------------------------- the replays */
@@ -1317,6 +1336,13 @@ bool rd_present_post(float alpha)
     }
     if (!s_on || t_onR) {
         return rd_present(alpha);
+    }
+    if (rd__video_late_busy()) {
+        /* a movie's late field is on the render thread (rd_video.c "late
+           fields"): a movie is shown, so rd_present has nothing to present,
+           and the wait below for the picture before would be a wait for
+           that field, in the pace of the vsync it must not hold up */
+        return false;
     }
     {
         /* the frames are the game thread's: no wait to read which */

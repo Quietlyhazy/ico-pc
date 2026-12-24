@@ -24,6 +24,8 @@ typedef struct ItemDef {
     const char *ext[3];    /* in the order tried */
     const char *otherwise; /* absent (or CLS_FIXED): the words */
     int need;              /* CLS_LIMIT */
+    const char *why;       /* a hard item: why the backend has no replacement (the refusal
+                              line), NULL nothing said */
 } ItemDef;
 
 static const ItemDef s_items[GL_ES_ITEM_COUNT] = {
@@ -36,7 +38,8 @@ static const ItemDef s_items[GL_ES_ITEM_COUNT] = {
                              {"GL_NV_shader_noperspective_interpolation", NULL, NULL},
                              "the shaders rewritten (times w at the vertex, times gl_FragCoord.w "
                              "at the pixel)",
-                             0},
+                             0,
+                             NULL},
     [GL_ES_PRECISE] = {"precise",
                        "exact arithmetic (precise in the shaders' positions)",
                        CLS_HARD,
@@ -44,7 +47,8 @@ static const ItemDef s_items[GL_ES_ITEM_COUNT] = {
                        false,
                        {"GL_EXT_gpu_shader5", "GL_OES_gpu_shader5", NULL},
                        NULL,
-                       0},
+                       0,
+                       NULL},
     [GL_ES_VERTEX_STORAGE] = {"vertex storage blocks",
                               "storage buffers in the VU vertex shaders (the stream, the record "
                               "and the ring)",
@@ -53,7 +57,8 @@ static const ItemDef s_items[GL_ES_ITEM_COUNT] = {
                               false,
                               {NULL, NULL, NULL},
                               "the data through textures for the shaders that read more",
-                              GL_ES_VERTEX_STORAGE_NEEDED},
+                              GL_ES_VERTEX_STORAGE_NEEDED,
+                              NULL},
     [GL_ES_STORAGE_BINDINGS] = {"storage bindings",
                                 "the storage buffers' binding points",
                                 CLS_LIMIT,
@@ -61,7 +66,8 @@ static const ItemDef s_items[GL_ES_ITEM_COUNT] = {
                                 false,
                                 {NULL, NULL, NULL},
                                 NULL,
-                                GL_ES_STORAGE_BINDINGS_NEEDED},
+                                GL_ES_STORAGE_BINDINGS_NEEDED,
+                                NULL},
     [GL_ES_CLIP_CONTROL] = {"clip control",
                             "the clip origin and the 0 to 1 depth range",
                             CLS_HARD,
@@ -69,7 +75,16 @@ static const ItemDef s_items[GL_ES_ITEM_COUNT] = {
                             false,
                             {"GL_EXT_clip_control", NULL, NULL},
                             NULL,
-                            0},
+                            0,
+                            /* gs_math.hlsli gs_z_to_depth: the game's 3D depths lie near
+                               2^-9 of a float depth buffer, a step 2^-32 there; a depth of
+                               -1 to 1 leaves the vertex shader as 2 d - 1 near -1, a float
+                               step of 2^-24, which is 2^-25 of depth: 128 times coarser
+                               before the driver has done anything, so no rewrite of the
+                               shaders gives the 0 to 1 range's depths (BACKENDS.md) */
+                            "no replacement: without it a depth leaves the vertex shader between "
+                            "-1 and 1, in steps 128 times coarser than the game's own where its "
+                            "3D depths lie, and layers the game draws apart tie"},
     [GL_ES_BUFFER_STORAGE] = {"buffer storage",
                               "persistently mapped buffers (every upload)",
                               CLS_REPLACE,
@@ -77,7 +92,8 @@ static const ItemDef s_items[GL_ES_ITEM_COUNT] = {
                               false,
                               {"GL_EXT_buffer_storage", NULL, NULL},
                               "a CPU copy per buffer, its written ranges sent",
-                              0},
+                              0,
+                              NULL},
     [GL_ES_COPY_IMAGE] = {"copy image",
                           "texture copies",
                           CLS_HARD,
@@ -85,7 +101,8 @@ static const ItemDef s_items[GL_ES_ITEM_COUNT] = {
                           false,
                           {"GL_EXT_copy_image", "GL_OES_copy_image", NULL},
                           NULL,
-                          0},
+                          0,
+                          NULL},
     [GL_ES_BASE_VERTEX] = {"base vertex",
                            "indexed draws with a vertex offset",
                            CLS_HARD,
@@ -94,7 +111,8 @@ static const ItemDef s_items[GL_ES_ITEM_COUNT] = {
                            {"GL_EXT_draw_elements_base_vertex", "GL_OES_draw_elements_base_vertex",
                             NULL},
                            NULL,
-                           0},
+                           0,
+                           NULL},
     [GL_ES_INDEXED_BLEND] = {"indexed blend",
                              "blending and colour masks per render target",
                              CLS_HARD,
@@ -102,7 +120,8 @@ static const ItemDef s_items[GL_ES_ITEM_COUNT] = {
                              false,
                              {"GL_EXT_draw_buffers_indexed", "GL_OES_draw_buffers_indexed", NULL},
                              NULL,
-                             0},
+                             0,
+                             NULL},
     [GL_ES_HALF_FLOAT_TARGETS] = {"RGBA16F targets",
                                   "half-float render targets (glow, crt, motion)",
                                   CLS_HARD,
@@ -111,7 +130,8 @@ static const ItemDef s_items[GL_ES_ITEM_COUNT] = {
                                   {"GL_EXT_color_buffer_half_float", "GL_EXT_color_buffer_float",
                                    NULL},
                                   NULL,
-                                  0},
+                                  0,
+                                  NULL},
     [GL_ES_TEXTURE_VIEW] = {"texture views",
                             NULL,
                             CLS_OPTIONAL,
@@ -119,7 +139,8 @@ static const ItemDef s_items[GL_ES_ITEM_COUNT] = {
                             false,
                             {"GL_EXT_texture_view", "GL_OES_texture_view", NULL},
                             "no UINT or stencil views",
-                            0},
+                            0,
+                            NULL},
     [GL_ES_SAMPLE_VARIABLES] = {"sample variables",
                                 NULL,
                                 CLS_OPTIONAL,
@@ -127,7 +148,8 @@ static const ItemDef s_items[GL_ES_ITEM_COUNT] = {
                                 false,
                                 {"GL_OES_sample_variables", NULL, NULL},
                                 "no sample-rate shading",
-                                0},
+                                0,
+                                NULL},
     [GL_ES_DUAL_SOURCE] = {"dual-source blend",
                            NULL,
                            CLS_OPTIONAL,
@@ -135,7 +157,8 @@ static const ItemDef s_items[GL_ES_ITEM_COUNT] = {
                            false,
                            {"GL_EXT_blend_func_extended", NULL, NULL},
                            "the renderer blends in two passes",
-                           0},
+                           0,
+                           NULL},
     [GL_ES_TIMESTAMPS] = {"timestamps",
                           NULL,
                           CLS_OPTIONAL,
@@ -143,7 +166,8 @@ static const ItemDef s_items[GL_ES_ITEM_COUNT] = {
                           false,
                           {"GL_EXT_disjoint_timer_query", NULL, NULL},
                           "no GPU timestamps",
-                          0},
+                          0,
+                          NULL},
     [GL_ES_DEPTH_READ] = {"depth read",
                           NULL,
                           CLS_REPLACE,
@@ -151,7 +175,8 @@ static const ItemDef s_items[GL_ES_ITEM_COUNT] = {
                           false,
                           {"GL_NV_read_depth", NULL, NULL},
                           "a draw of the depth's bits into an RGBA8 target",
-                          0},
+                          0,
+                          NULL},
     [GL_ES_VIEWPORT] = {"fractional viewport",
                         NULL,
                         CLS_REPLACE,
@@ -159,7 +184,8 @@ static const ItemDef s_items[GL_ES_ITEM_COUNT] = {
                         false,
                         {"GL_OES_viewport_array", NULL, NULL},
                         "whole pixels (a fraction logged)",
-                        0},
+                        0,
+                        NULL},
     [GL_ES_BC] = {"BC textures",
                   NULL,
                   CLS_OPTIONAL,
@@ -167,7 +193,8 @@ static const ItemDef s_items[GL_ES_ITEM_COUNT] = {
                   true,
                   {"GL_EXT_texture_compression_s3tc", "GL_EXT_texture_compression_bptc", NULL},
                   "texture packs decoded",
-                  0},
+                  0,
+                  NULL},
     [GL_ES_DEBUG] = {"debug output",
                      NULL,
                      CLS_OPTIONAL,
@@ -175,7 +202,8 @@ static const ItemDef s_items[GL_ES_ITEM_COUNT] = {
                      false,
                      {"GL_KHR_debug", NULL, NULL},
                      "no labels or debug output",
-                     0},
+                     0,
+                     NULL},
     [GL_ES_ANISOTROPY] = {"anisotropy",
                           NULL,
                           CLS_OPTIONAL,
@@ -183,7 +211,8 @@ static const ItemDef s_items[GL_ES_ITEM_COUNT] = {
                           false,
                           {"GL_EXT_texture_filter_anisotropic", NULL, NULL},
                           "no anisotropy",
-                          0},
+                          0,
+                          NULL},
     [GL_ES_PROVOKING_VERTEX] = {"provoking vertex",
                                 NULL,
                                 CLS_FIXED,
@@ -191,7 +220,8 @@ static const ItemDef s_items[GL_ES_ITEM_COUNT] = {
                                 false,
                                 {NULL, NULL, NULL},
                                 "the last (the renderer's every-corner shaders)",
-                                0},
+                                0,
+                                NULL},
     [GL_ES_COLOR_READ] = {"colour read-back",
                           NULL,
                           CLS_FIXED,
@@ -200,9 +230,17 @@ static const ItemDef s_items[GL_ES_ITEM_COUNT] = {
                           {NULL, NULL, NULL},
                           "RGBA bytes, RGBA words or the driver's own format, else read wide "
                           "and narrowed",
-                          0},
-    [GL_ES_BGRA] =
-        {"BGRA8 transfers", NULL, CLS_FIXED, 0, false, {NULL, NULL, NULL}, "swapped on the CPU", 0},
+                          0,
+                          NULL},
+    [GL_ES_BGRA] = {"BGRA8 transfers",
+                    NULL,
+                    CLS_FIXED,
+                    0,
+                    false,
+                    {NULL, NULL, NULL},
+                    "swapped on the CPU",
+                    0,
+                    NULL},
     [GL_ES_LOD_BIAS] = {"LOD bias",
                         NULL,
                         CLS_FIXED,
@@ -210,9 +248,10 @@ static const ItemDef s_items[GL_ES_ITEM_COUNT] = {
                         false,
                         {NULL, NULL, NULL},
                         "none (a non-zero bias logged)",
-                        0},
+                        0,
+                        NULL},
     [GL_ES_DRAW_BUFFER] =
-        {"glDrawBuffer", NULL, CLS_FIXED, 0, false, {NULL, NULL, NULL}, "glDrawBuffers", 0},
+        {"glDrawBuffer", NULL, CLS_FIXED, 0, false, {NULL, NULL, NULL}, "glDrawBuffers", 0, NULL},
     [GL_ES_ENABLES] = {"depth clamp, primitive restart, point size, sRGB",
                        NULL,
                        CLS_FIXED,
@@ -220,7 +259,8 @@ static const ItemDef s_items[GL_ES_ITEM_COUNT] = {
                        false,
                        {NULL, NULL, NULL},
                        "not set (none is ever on)",
-                       0},
+                       0,
+                       NULL},
     [GL_ES_INTERLOCK] = {"destination read",
                          NULL,
                          CLS_FIXED,
@@ -228,7 +268,8 @@ static const ItemDef s_items[GL_ES_ITEM_COUNT] = {
                          false,
                          {NULL, NULL, NULL},
                          "off (no image interlock on OpenGL ES)",
-                         0},
+                         0,
+                         NULL},
     [GL_ES_MULTI_BIND] = {"multi bind",
                           NULL,
                           CLS_FIXED,
@@ -236,12 +277,18 @@ static const ItemDef s_items[GL_ES_ITEM_COUNT] = {
                           false,
                           {NULL, NULL, NULL},
                           "one glBindBufferRange each",
-                          0},
+                          0,
+                          NULL},
 };
 
 const char *gl_es_item_name(GlEsItem item)
 {
     return (unsigned)item < GL_ES_ITEM_COUNT ? s_items[item].name : NULL;
+}
+
+const char *gl_es_item_why(GlEsItem item)
+{
+    return (unsigned)item < GL_ES_ITEM_COUNT ? s_items[item].why : NULL;
 }
 
 const char *gl_es_item_use(GlEsItem item)
@@ -384,6 +431,9 @@ void gl_es_needs_judge(const GlEsFacts *f, GlEsNeeds *out)
                         d->core % 10);
                 }
                 add(missing, sizeof missing, &ml, " for %s", d->use);
+                if (d->why) {
+                    add(missing, sizeof missing, &ml, " (%s)", d->why);
+                }
             }
             out->missingHard++;
             break;
@@ -395,7 +445,9 @@ void gl_es_needs_judge(const GlEsFacts *f, GlEsNeeds *out)
     if (!out->ok) {
         add(out->refusal, sizeof out->refusal, &rl,
             "OpenGL ES %d.%d context: refused: the driver lacks %u of the features the game needs: "
-            "%s; it offers %s (%s)",
+            "%s; it offers %s (%s); the game needs another Graphics API on this driver (Vulkan "
+            "where the device offers it: Options > Graphics, or backend = \"vulkan\" in the "
+            "config file)",
             f->major, f->minor, out->missingHard, missing, f->version ? f->version : "?",
             f->renderer ? f->renderer : "?");
         snprintf(out->note, sizeof out->note,

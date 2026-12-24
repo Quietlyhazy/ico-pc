@@ -41,7 +41,9 @@
 #include "pipeline_skip.h"
 #include "memory_floor.h"
 #include "host_fs.h"
-#include "exit_bus.h" /* the AppImage's files unreadable at the exit */
+#include "exit_bus.h"    /* the AppImage's files unreadable at the exit */
+#include "end_watch.h"   /* the ends no other handler names (issue 243) */
+#include "start_guard.h" /* starts that end before their first picture */
 #include "last_run.h"
 #include "mem_breakdown.h"
 #include "mem_watch.h"
@@ -139,7 +141,10 @@ static IcoDiagStatusFn status_fn;
 static unsigned int (*ticks_fn)(void);
 static unsigned int (*vsyncs_fn)(void);
 /* ico_diag_note_progress and ico_diag_set_movie: written by the game's
-   thread, read by the watchdog's; a plain aligned word, as the tick count */
+   thread, read by the watchdog's.  The count is also added to by the
+   thread that runs the renderer's start-up checks (ico_diag_switch_check:
+   the main one at the start and in a switch, the render thread for a new
+   SCENE size in play), so every add is atomic and none is lost */
 static volatile unsigned int progress;
 
 static volatile int movie_playing;
@@ -157,12 +162,33 @@ static volatile unsigned int pipes_done, pipes_total, pipes_longest_ms;
    the switch's watch (ico_diag_watchdog_switch): its limit in seconds (0
    off), its progress count (steps, shaders and pipelines made), what it
    switches to, and the uptime it began; written by the main thread (the
-   progress count by any), read by the watchdog's */
+   progress count by any, atomically), read by the watchdog's */
 static char step_line[256];
 static volatile unsigned int sw_limit_s;
 static volatile unsigned int sw_progress;
 static char sw_what[96];
 static volatile double sw_since;
+/* ico_diag_switch_check: the renderer's start-up checks under the switch
+   (issue 248): checks ended since the last step line and in the switch,
+   pictures begun inside one since the last step line, the checks open, the
+   innermost one's name, and the uptimes of the last begin or end, of the
+   last picture, of the switch's first and last check event (0: none yet).
+   Three threads meet here: the one running the checks writes (the main
+   thread at the start and in a switch, the render thread when a new SCENE
+   size runs the size checks again in play), the main thread clears them
+   (ico_diag_step, ico_diag_watchdog_switch) and the watchdog's reads.  So
+   every count and time is one word read and written atomically (the times
+   in microseconds of uptime, SW_NO_TIME for none), and the name is
+   published whole: written to the slot after the current one, then the
+   slot number stored (sw_name_put), read by copying the current slot and
+   checking the number did not run a lap meanwhile (sw_name_get) */
+#define SW_NAME_SLOTS 4u
+#define SW_NO_TIME 0ull
+static volatile unsigned int sw_checks_step, sw_checks_all, sw_pics_step, sw_pics_all;
+static volatile int sw_check_depth;
+static char sw_check_names[SW_NAME_SLOTS][64];
+static volatile unsigned int sw_check_name_at;
+static volatile unsigned long long sw_check_at, sw_pic_at, sw_checks_first, sw_checks_last;
 /* ico_diag_present_enter/leave (diag_host.h): when the main thread entered
    the present it is in (0 = not inside one), and the capped time of the
    presents that finished, both in ico_diag_now_ns */
@@ -300,6 +326,11 @@ static ULONGLONG t0;
 static HANDLE main_thread;
 
 static DWORD main_tid;
+
+DWORD diag_main_tid(void)
+{
+    return main_tid;
+}
 
 static HANDLE crash_event;
 
@@ -499,9 +530,9 @@ void ico_diag_log(const char *fmt, ...)
 
 /* The fatal paths' writer: no lock (the lock's holder may be the thread
    that crashed or the main thread the watchdog interrupted). */
-static void flog(const char *fmt, ...) ICO_DIAG_PRINTF(1, 2);
+#define flog diag_flog
 
-static void flog(const char *fmt, ...)
+void diag_flog(const char *fmt, ...)
 {
     static char buf[LINE_MAX_BYTES];
     va_list ap;
@@ -533,7 +564,7 @@ void ico_diag_set_sources(IcoDiagStatusFn status, unsigned int (*main_ticks)(voi
 
 void ico_diag_note_progress(void)
 {
-    progress++;
+    __atomic_add_fetch(&progress, 1u, __ATOMIC_RELEASE);
 }
 
 unsigned int ico_diag_progress(void)
@@ -575,7 +606,9 @@ static int in_exe(uintptr_t a)
 }
 
 /* "ico_pc.exe+0x1234", "msvcrt.dll+0x56" or "0x...". */
-static void describe(uintptr_t a, char *out, size_t size)
+#define describe diag_describe
+
+void diag_describe(uintptr_t a, char *out, size_t size)
 {
     if (a == 0) {
         snprintf(out, size, "(unknown)");
@@ -1101,8 +1134,15 @@ void ico_diag_step(const char *fmt, ...)
     ico_diag_log("%s", msg);
     log_sync_ask(); /* issue 215: a step's line survives the device restarting inside it */
     memcpy(step_line, msg, sizeof step_line);
-    sw_progress++;
+    __atomic_store_n(&sw_checks_step, 0u, __ATOMIC_RELEASE);
+    __atomic_store_n(&sw_pics_step, 0u, __ATOMIC_RELEASE);
+    __atomic_add_fetch(&sw_progress, 1u, __ATOMIC_RELEASE);
     last_run_step(msg);
+}
+
+void ico_diag_exit_known(const char *why)
+{
+    end_watch_exit_known(why);
 }
 
 const char *ico_diag_last_step(void)
@@ -1112,7 +1152,115 @@ const char *ico_diag_last_step(void)
 
 void ico_diag_switch_progress(void)
 {
-    sw_progress++;
+    __atomic_add_fetch(&sw_progress, 1u, __ATOMIC_RELEASE);
+}
+
+/* the uptime in microseconds, never SW_NO_TIME */
+static unsigned long long sw_now_us(void)
+{
+    const double up = ico_diag_uptime();
+    const unsigned long long us = up > 0.0 ? (unsigned long long)(up * 1e6) : 0ull;
+    return us != SW_NO_TIME ? us : 1ull;
+}
+
+static void sw_name_put(const char *name)
+{
+    const unsigned int next = __atomic_load_n(&sw_check_name_at, __ATOMIC_ACQUIRE) + 1u;
+    snprintf(sw_check_names[next % SW_NAME_SLOTS], sizeof sw_check_names[0], "%s", name);
+    __atomic_store_n(&sw_check_name_at, next, __ATOMIC_RELEASE);
+}
+
+/* the name published last into out (64 bytes), whole: a copy that a lap of
+   the slots overtook is taken again (three more names set while 64 bytes
+   were copied); after three tries the last copy stands, ended inside out */
+static void sw_name_get(char *out)
+{
+    for (int tries = 0; tries < 3; tries++) {
+        const unsigned int at = __atomic_load_n(&sw_check_name_at, __ATOMIC_ACQUIRE);
+        memcpy(out, sw_check_names[at % SW_NAME_SLOTS], sizeof sw_check_names[0]);
+        out[sizeof sw_check_names[0] - 1] = '\0';
+        if (__atomic_load_n(&sw_check_name_at, __ATOMIC_ACQUIRE) - at < SW_NAME_SLOTS - 1u) {
+            break;
+        }
+    }
+}
+
+void ico_diag_switch_check(int what, const char *name)
+{
+    const unsigned long long now = sw_now_us();
+    if (name != NULL &&
+        (what != ICO_DIAG_CHECK_END || __atomic_load_n(&sw_check_depth, __ATOMIC_ACQUIRE) <= 1)) {
+        sw_name_put(name);
+    }
+    if (what == ICO_DIAG_CHECK_BEGIN) {
+        __atomic_add_fetch(&sw_check_depth, 1, __ATOMIC_RELEASE);
+        __atomic_store_n(&sw_check_at, now, __ATOMIC_RELEASE);
+    } else if (what == ICO_DIAG_CHECK_END) {
+        /* never under 0: an end without its begin (a switch that began
+           inside a check) is not counted as one open */
+        int d = __atomic_load_n(&sw_check_depth, __ATOMIC_ACQUIRE);
+        while (d > 0 && !__atomic_compare_exchange_n(&sw_check_depth, &d, d - 1, 0,
+                                                     __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {}
+        __atomic_add_fetch(&sw_checks_step, 1u, __ATOMIC_RELEASE);
+        __atomic_add_fetch(&sw_checks_all, 1u, __ATOMIC_RELEASE);
+        __atomic_store_n(&sw_check_at, now, __ATOMIC_RELEASE);
+    } else {
+        __atomic_add_fetch(&sw_pics_step, 1u, __ATOMIC_RELEASE);
+        __atomic_add_fetch(&sw_pics_all, 1u, __ATOMIC_RELEASE);
+        __atomic_store_n(&sw_pic_at, now, __ATOMIC_RELEASE);
+    }
+    {
+        unsigned long long none = SW_NO_TIME;
+        (void)__atomic_compare_exchange_n(&sw_checks_first, &none, now, 0, __ATOMIC_ACQ_REL,
+                                          __ATOMIC_ACQUIRE);
+    }
+    __atomic_store_n(&sw_checks_last, now, __ATOMIC_RELEASE);
+    __atomic_add_fetch(&sw_progress, 1u, __ATOMIC_RELEASE);
+    /* the game's own later limit too (the second sign of life, as a
+       movie's pictures): in play a new SCENE size runs the size checks
+       again inside one Main tick (rd_fog_path.c rd__fog_scene_remade), and
+       on a processor-drawn device their start took 15 to 30 s of the 60 s
+       (issue 243's logs, Mesa's llvmpipe at 512x448 and 960x720), more at
+       a larger SCENE; a check silent for the limit still ends the run */
+    __atomic_add_fetch(&progress, 1u, __ATOMIC_RELEASE);
+}
+
+/* the switch's checks when its limit ends the run (issue 248): what moved
+   under the last step line, and where the checks stood; every field read
+   once (the thread running the checks may still be moving them) */
+static void switch_checks_report(double now)
+{
+    char where[160], name[sizeof sw_check_names[0]];
+    const unsigned long long first = __atomic_load_n(&sw_checks_first, __ATOMIC_ACQUIRE);
+    const unsigned long long at = __atomic_load_n(&sw_check_at, __ATOMIC_ACQUIRE);
+    const unsigned long long pic = __atomic_load_n(&sw_pic_at, __ATOMIC_ACQUIRE);
+    const int depth = __atomic_load_n(&sw_check_depth, __ATOMIC_ACQUIRE);
+    const unsigned int step = __atomic_load_n(&sw_checks_step, __ATOMIC_ACQUIRE);
+    const unsigned int pics = __atomic_load_n(&sw_pics_step, __ATOMIC_ACQUIRE);
+    const double atS = (double)at / 1e6, picS = (double)pic / 1e6;
+
+    sw_name_get(name);
+    if (first == SW_NO_TIME) {
+        snprintf(where, sizeof where, "no start-up check began in this switch");
+    } else if (depth > 0) {
+        if (pic >= at) {
+            snprintf(where, sizeof where,
+                     "inside the check \"%.60s\" for %.1f s, its last picture begun %.1f s ago",
+                     name, now - atS, now - picS);
+        } else {
+            snprintf(where, sizeof where,
+                     "inside the check \"%.60s\" for %.1f s, no picture begun in it", name,
+                     now - atS);
+        }
+    } else {
+        snprintf(where, sizeof where, "no check open, the last (\"%.60s\") ended %.1f s ago", name,
+                 now - atS);
+    }
+    ico_diag_log("ico_pc: watchdog: %s: since the last step line %u start-up check%s ended "
+                 "and %u picture%s began in them (%u and %u in the switch); %s",
+                 sw_what, step, step == 1 ? "" : "s", pics, pics == 1 ? "" : "s",
+                 __atomic_load_n(&sw_checks_all, __ATOMIC_ACQUIRE),
+                 __atomic_load_n(&sw_pics_all, __ATOMIC_ACQUIRE), where);
 }
 
 void ico_diag_shader_set(unsigned made, unsigned total, double secs)
@@ -4641,8 +4789,53 @@ static void report_box(char *box, size_t size, const char *box_text)
 }
 #endif
 
+/* The log's last lines in short (issue 251): a launcher's report keeps only
+   the log's end, cut at a line count, so what ended the run, the start's
+   facts and where the whole log and the report are come last, before the
+   end line.  Lockless (flog) as the rest of a fatal end. */
+static void tail_block(const char *reason)
+{
+    char where[96];
+    char tmp[80];
+    char facts[320];
+    size_t n;
+    int fields = 0;
+
+    flog("ico_pc: ---- the end of this run in short (the lines above hold the detail) ----");
+    if (crash.what != NULL) {
+        char access[64] = "";
+
+        describe(crash.pc, where, sizeof where);
+        if (crash.fault_kind >= 0) {
+            snprintf(access, sizeof access, "; %s address 0x%llx",
+                     crash.fault_kind == 1   ? "writing"
+                     : crash.fault_kind == 8 ? "executing"
+                                             : "reading",
+                     (unsigned long long)crash.fault_addr);
+        }
+        flog("ico_pc: CRASH: %s (0x%lx) at %s on game thread #%d %s%s", crash.what, crash.code,
+             where, crash.thread, thread_name(crash.thread, tmp, sizeof tmp), access);
+    } else {
+        flog("ico_pc: the end: %s", reason);
+    }
+    /* the summary's first five fields: the version, the system, the GPU and
+       its driver, the Graphics API, the preset with the resolution, aspect
+       and frame rate */
+    for (n = 0; summary_text[n] != '\0' && n + 1 < sizeof facts; n++) {
+        if (summary_text[n] == ';' && ++fields == 5) {
+            break;
+        }
+        facts[n] = summary_text[n];
+    }
+    facts[n] = '\0';
+    flog("ico_pc: this run: %s", facts[0] != '\0' ? facts : "(before the start's summary)");
+    flog("ico_pc: the whole log: %s; the report: %s", ico_diag_log_path(),
+         report_name[0] != '\0' ? report_name : "none written");
+}
+
 static void finish(const char *reason, const char *box_text, int code)
 {
+    tail_block(reason);
     flog("ico_pc: the run ended: %s", reason);
     if (exit_hook != NULL) {
         exit_hook(reason);
@@ -4698,7 +4891,10 @@ static void finish(const char *reason, const char *box_text, int code)
         report_box(box, sizeof box, box_text);
         /* the box runs SDL's dialog from this thread while the main thread
            hangs; if that call blocks on the stuck window, SIGALRM's default
-           action still ends the process (the log is already written) */
+           action still ends the process (the log and last-run.txt's end
+           are already written; end_watch.c takes no SIGALRM, and the
+           default is set here again in case a library took it) */
+        (void)signal(SIGALRM, SIG_DFL);
         alarm(30);
         fatal_box(box);
     }
@@ -5146,8 +5342,9 @@ static unsigned long long present_excused(unsigned long long d)
 void ico_diag_present_enter(void)
 {
     present_since_ns = ico_diag_now_ns();
-    if (last_run_present()) {     /* the first picture after the start (one compare after it) */
-        set_size_first_picture(); /* issue 215: its free memory, once */
+    if (last_run_present()) {        /* the first picture after the start (one compare after it) */
+        set_size_first_picture();    /* issue 215: its free memory, once */
+        start_guard_first_picture(); /* issue 243: the start's ends forgotten */
     }
 }
 
@@ -5594,9 +5791,20 @@ void ico_diag_watchdog_switch(unsigned int seconds, const char *what)
     if (seconds != 0) {
         snprintf(sw_what, sizeof sw_what, "%s", what != NULL ? what : "a switch");
         sw_since = ico_diag_uptime();
-        sw_progress++;
+        __atomic_store_n(&sw_checks_step, 0u, __ATOMIC_RELEASE);
+        __atomic_store_n(&sw_checks_all, 0u, __ATOMIC_RELEASE);
+        __atomic_store_n(&sw_pics_step, 0u, __ATOMIC_RELEASE);
+        __atomic_store_n(&sw_pics_all, 0u, __ATOMIC_RELEASE);
+        __atomic_store_n(&sw_check_depth, 0, __ATOMIC_RELEASE);
+        sw_name_put("");
+        __atomic_store_n(&sw_check_at, SW_NO_TIME, __ATOMIC_RELEASE);
+        __atomic_store_n(&sw_pic_at, SW_NO_TIME, __ATOMIC_RELEASE);
+        __atomic_store_n(&sw_checks_first, SW_NO_TIME, __ATOMIC_RELEASE);
+        __atomic_store_n(&sw_checks_last, SW_NO_TIME, __ATOMIC_RELEASE);
+        __atomic_add_fetch(&sw_progress, 1u, __ATOMIC_RELEASE);
         ico_diag_log("ico_pc: diagnostics: watchdog: %s; its limit is %u s without a step, a "
-                     "shader or a pipeline made (the game's own limits wait)",
+                     "shader or a pipeline made, or a start-up check begun, ended or drawing "
+                     "(the game's own limits wait)",
                      sw_what, seconds);
         sw_limit_s = seconds;
     } else if (sw_limit_s != 0) {
@@ -5658,6 +5866,7 @@ static void watchdog_loop(void)
     /* the switch's watch (ico_diag_watchdog_switch): on, the progress and
        pipeline counts last seen, when either last moved */
     int sw_on = 0;
+    int sw_half_said = 0; /* the switch's checks past half its limit: said */
     unsigned int sw_seen = 0, sw_pipes = 0;
     double sw_alive = start;
     memset(&hang_watch, 0, sizeof hang_watch);
@@ -5731,7 +5940,8 @@ static void watchdog_loop(void)
         if (sw_lim != 0 && !sw_on) {
             /* a switch begins: its own clock from now */
             sw_on = 1;
-            sw_seen = sw_progress;
+            sw_half_said = 0;
+            sw_seen = __atomic_load_n(&sw_progress, __ATOMIC_ACQUIRE);
             sw_pipes = pipes_done;
             sw_alive = now;
         } else if (sw_lim == 0) {
@@ -5770,8 +5980,9 @@ static void watchdog_loop(void)
                report, the main thread's stack sampled where it stands
                (inside the driver, when it hung there); only while a limit
                is in force, as the GPU hang limit */
-            if (sw_progress != sw_seen || pipes_done != sw_pipes) {
-                sw_seen = sw_progress;
+            const unsigned int sw_now = __atomic_load_n(&sw_progress, __ATOMIC_ACQUIRE);
+            if (sw_now != sw_seen || pipes_done != sw_pipes) {
+                sw_seen = sw_now;
                 sw_pipes = pipes_done;
                 sw_alive = now;
             }
@@ -5779,8 +5990,26 @@ static void watchdog_loop(void)
                 last_beat = now;
                 heartbeat(0);
             }
+            {
+                const unsigned long long cf = __atomic_load_n(&sw_checks_first, __ATOMIC_ACQUIRE);
+                const unsigned long long cl = __atomic_load_n(&sw_checks_last, __ATOMIC_ACQUIRE);
+                const double ran = cl > cf ? (double)(cl - cf) / 1e6 : 0.0;
+
+                if (!sw_half_said && cf != SW_NO_TIME && ran >= (double)sw_lim / 2.0) {
+                    /* issue 248: a slow device's checks run long in total,
+                       each moving the watch; said once a switch */
+                    sw_half_said = 1;
+                    ico_diag_log("ico_pc: diagnostics: watchdog: %s: the start-up checks have run "
+                                 "%.0f s so far (%u ended, %u pictures), past half the switch's "
+                                 "limit of %u s; each check begun or ended and each picture drawn "
+                                 "in one is progress, so only %u s with none ends the run",
+                                 sw_what, ran, __atomic_load_n(&sw_checks_all, __ATOMIC_ACQUIRE),
+                                 __atomic_load_n(&sw_pics_all, __ATOMIC_ACQUIRE), sw_lim, sw_lim);
+                }
+            }
             if ((first_s != 0 || later_s != 0) && now - sw_alive >= (double)sw_lim) {
                 char st[sizeof step_line];
+                switch_checks_report(now);
                 memcpy(st, step_line, sizeof st);
                 st[sizeof st - 1] = '\0';
                 snprintf(reason, sizeof reason,
@@ -6143,117 +6372,6 @@ static void crash_from_exception(EXCEPTION_POINTERS *ep)
     crash_common();
 }
 
-/* A benign exception (ico_diag_benign_exception) was raised on this thread:
-   log it once per raising module, at most 8 modules. The raiser is the first
-   stack frame outside kernelbase.dll and ntdll.dll (the VEH runs on the
-   raising thread). Nothing here allocates or takes the log lock. */
-static void benign_note(DWORD code, const char *suffix)
-{
-    static volatile LONG seen_count;
-    static HMODULE seen[8];
-    void *frames[16];
-    USHORT n, i;
-    HMODULE who = NULL;
-    char path[MAX_PATH];
-    const char *name = "unknown module";
-    LONG k;
-
-    n = CaptureStackBackTrace(0, 16, frames, NULL);
-    for (i = 0; i < n; i++) {
-        HMODULE m = NULL;
-        const char *b;
-        if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
-                                    GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                                (LPCSTR)frames[i], &m) ||
-            GetModuleFileNameA(m, path, sizeof path) == 0) {
-            continue;
-        }
-        b = strrchr(path, '\\');
-        b = b != NULL ? b + 1 : path;
-        if (_stricmp(b, "kernelbase.dll") == 0 || _stricmp(b, "ntdll.dll") == 0 ||
-            _stricmp(b, "kernel32.dll") == 0) {
-            continue;
-        }
-        who = m;
-        name = b;
-        break;
-    }
-    for (k = 0; k < seen_count && k < 8; k++) {
-        if (seen[k] == who) {
-            return;
-        }
-    }
-    k = InterlockedIncrement(&seen_count) - 1;
-    if (k >= 8) {
-        return;
-    }
-    seen[k] = who;
-    if (code == 0x406D1388u) {
-        flog("diag: thread-name exception from %s ignored (thread %lu)%s", name,
-             (unsigned long)GetCurrentThreadId(), suffix);
-    } else {
-        /* the two OutputDebugString codes (DBG_PRINTEXCEPTION_C / _WIDE_C) */
-        flog("diag: debugger message 0x%08lx from %s ignored (thread %lu)%s", (unsigned long)code,
-             name, (unsigned long)GetCurrentThreadId(), suffix);
-    }
-}
-
-/* A fault in a library that is not the game's (a graphics driver, SDL,
-   the system's own), seen before that library's own handlers: one line per
-   library, at most 8, written at once (issue 247: a run that ended with
-   the fault's code and no crash report; when a library's fault ends the run
-   past every handler of ours, this line is the log's last word on it).
-   Nothing here allocates or takes the log lock. */
-static void foreign_note(const EXCEPTION_RECORD *r)
-{
-    static volatile LONG seen_count;
-    static HMODULE seen[8];
-    const uintptr_t a = (uintptr_t)r->ExceptionAddress;
-    HMODULE m = NULL;
-    char where[96];
-    char access[64] = "";
-    LONG k;
-
-    switch (r->ExceptionCode) {
-    case EXCEPTION_ACCESS_VIOLATION:
-    case EXCEPTION_IN_PAGE_ERROR:
-    case EXCEPTION_ILLEGAL_INSTRUCTION:
-    case EXCEPTION_PRIV_INSTRUCTION:
-    case EXCEPTION_INT_DIVIDE_BY_ZERO:
-        break;
-    default:
-        return;
-    }
-    (void)GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
-                                 GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                             (LPCSTR)a, &m);
-    for (k = 0; k < seen_count && k < 8; k++) {
-        if (seen[k] == m) {
-            return;
-        }
-    }
-    k = InterlockedIncrement(&seen_count) - 1;
-    if (k >= 8) {
-        return;
-    }
-    seen[k] = m;
-    describe(a, where, sizeof where);
-    if ((r->ExceptionCode == EXCEPTION_ACCESS_VIOLATION ||
-         r->ExceptionCode == EXCEPTION_IN_PAGE_ERROR) &&
-        r->NumberParameters >= 2) {
-        snprintf(access, sizeof access, ", %s address 0x%llx",
-                 r->ExceptionInformation[0] == 1   ? "writing"
-                 : r->ExceptionInformation[0] == 8 ? "executing"
-                                                   : "reading",
-                 (unsigned long long)r->ExceptionInformation[1]);
-    }
-    flog("diag: %s (0x%lx%s) at %s on thread %lu%s, left to that library's own handling (one "
-         "line a library; a crash with no report right after this line is this fault)",
-         exception_name(r->ExceptionCode), (unsigned long)r->ExceptionCode, access, where,
-         (unsigned long)GetCurrentThreadId(),
-         GetCurrentThreadId() == main_tid ? " (the main thread)" : "");
-}
-
 ICO_ENTRY static LONG WINAPI unhandled_filter(EXCEPTION_POINTERS *ep);
 
 /* The watchdog's poll: the unhandled filter set again, and a line when
@@ -6293,7 +6411,7 @@ ICO_ENTRY static LONG CALLBACK vectored_handler(EXCEPTION_POINTERS *ep)
     }
     if (ico_diag_benign_exception(r->ExceptionCode)) {
         /* what SDL's own temporary handler does: the raise returns */
-        benign_note(r->ExceptionCode, "");
+        diag_benign_note(r->ExceptionCode, "");
         /* a raise that is not continuable cannot return: leave it to the next handler */
         if (!(r->ExceptionFlags & EXCEPTION_NONCONTINUABLE)) {
             return EXCEPTION_CONTINUE_EXECUTION;
@@ -6309,6 +6427,17 @@ ICO_ENTRY static LONG CALLBACK vectored_handler(EXCEPTION_POINTERS *ep)
         ico_fiber_guard_hit((uintptr_t)r->ExceptionInformation[1])) {
         crash_from_exception(ep);
     }
+    /* another game thread's guard page (issue 251): not an overflow of the
+       running stack; the system has taken the guard off, so the access
+       goes on as on an ordinary stack page, with a line naming who touched it */
+    if (r->ExceptionCode == EXCEPTION_GUARD_PAGE && r->NumberParameters >= 2) {
+        const int slot = ico_fiber_guard_slot((uintptr_t)r->ExceptionInformation[1]);
+
+        if (slot >= 0) {
+            diag_guard_touch_note(ep, slot);
+            return EXCEPTION_CONTINUE_EXECUTION;
+        }
+    }
     /* another library's fault on a game thread's fiber that no frame
        there handles: the unhandled filter would never run (fiber.h
        ico_fiber_fault_unhandled) */
@@ -6316,15 +6445,41 @@ ICO_ENTRY static LONG CALLBACK vectored_handler(EXCEPTION_POINTERS *ep)
         crash_from_exception(ep);
     }
     if (!ours) {
-        foreign_note(r);
+        diag_foreign_note(r);
     }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+/* The last vectored handler (issue 251): called after the vectored
+   handlers that were registered before it have passed on the exception
+   and before the frames' own handlers.  The system calls handlers added
+   with first = 0 in the order they were added, so one a library adds
+   later (a graphics driver, an overlay) would run after this one:
+   ico_diag_last_handler_again puts it at the end again once the renderer
+   is open and after each Graphics API switch.  A handler added after
+   that still runs after it; a code that handler would have taken is then
+   reported as a crash.  On a game thread's fiber the system never calls
+   the unhandled filter (fiber.h ico_fiber_fault_unhandled), so an
+   exception of any code that no frame there handles (a guard page, a
+   breakpoint, a C++ exception, a status no handler knows) would end the
+   run with its code and no word: it is reported as a crash here.  On an
+   OS thread of its own the unhandled filter reports it. */
+ICO_ENTRY static LONG CALLBACK last_vectored_handler(EXCEPTION_POINTERS *ep)
+{
+    const DWORD code = ep->ExceptionRecord->ExceptionCode;
+
+    if (ico_diag_benign_exception(code) || ico_fiber_current() == NULL ||
+        !ico_fiber_fault_unhandled(ep->ContextRecord)) {
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+    crash_from_exception(ep);
     return EXCEPTION_CONTINUE_SEARCH;
 }
 
 ICO_ENTRY static LONG WINAPI unhandled_filter(EXCEPTION_POINTERS *ep)
 {
     if (ico_diag_benign_exception(ep->ExceptionRecord->ExceptionCode)) {
-        benign_note(ep->ExceptionRecord->ExceptionCode, " (reached the unhandled filter)");
+        diag_benign_note(ep->ExceptionRecord->ExceptionCode, " (reached the unhandled filter)");
         if (!(ep->ExceptionRecord->ExceptionFlags & EXCEPTION_NONCONTINUABLE)) {
             return EXCEPTION_CONTINUE_EXECUTION;
         }
@@ -6754,6 +6909,11 @@ void ico_diag_init(const char *log_path)
     ico_diag_libs_refresh(); /* again after each renderer start (window_host.c) */
     sym_open_default();
     install_handlers();
+#if !defined(_WIN32) && !defined(__ANDROID__)
+    /* the signals whose default ends the run and an exit() outside the
+       game's own ends: a line and last-run.txt's end (end_watch.h) */
+    end_watch_install(log_fd, last_run_end_async_first, diag_describe);
+#endif
     main_alive = 1;
     inited = 1;
 #ifdef __ANDROID__
@@ -6766,9 +6926,12 @@ void ico_diag_init(const char *log_path)
 
 #ifdef _WIN32
 
+static PVOID last_handle;
+
 void ico_diag_arm_vectored(void)
 {
     AddVectoredExceptionHandler(1, vectored_handler);
+    last_handle = AddVectoredExceptionHandler(0, last_vectored_handler);
     if (IsDebuggerPresent()) {
         /* a debugger sees a crash before the unhandled filter, which then
            never runs (the launcher may be one) */
@@ -6777,6 +6940,26 @@ void ico_diag_arm_vectored(void)
 }
 
 #endif
+
+void ico_diag_last_handler_again(const char *when)
+{
+#ifdef _WIN32
+    /* the new one in before the old one is out: never without it (the
+       game threads' fibers run on the calling thread, the main one, so
+       none faults between the two calls) */
+    PVOID h = last_handle != NULL ? AddVectoredExceptionHandler(0, last_vectored_handler) : NULL;
+
+    if (h != NULL) {
+        RemoveVectoredExceptionHandler(last_handle);
+        last_handle = h;
+        ico_diag_log("ico_pc: diagnostics: the last exception handler is behind the handlers "
+                     "added so far (%s)",
+                     when);
+    }
+#else
+    (void)when;
+#endif
+}
 
 /* --- Float faults ------------------------------------------------------------- */
 

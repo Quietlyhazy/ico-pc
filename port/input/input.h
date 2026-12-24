@@ -68,6 +68,20 @@ void ico_input_set_vpad(const IcoVirtualPad *v);
    The game opens ports 0 and 1, slot 0; keyboard/mouse remain on port 0. */
 void ico_input_set_vpad_for_port(int port, const IcoVirtualPad *v);
 void ico_input_set_gamepad_present(int port, int present);
+/* The Debug menu's Free Camera and Camera Editor read only the second
+   controller (pad 2 of the development kit). Each Main tick one runs it
+   calls ico_input_debug_pad2_claim (debug.c debug_FreeCamera,
+   camera-editor.c debug_CameraEditor); while a claim is that tick's or the
+   one before, the run is live, no pad script plays and nothing is in port 1
+   (no second controller, the keyboard for player 2 off), port 1 reads as a
+   connected pad with the first player's frame and port 0 gives the game
+   only Select. When the claims stop, port 0 is the first player's again and
+   the buttons held at that moment stay up until let go. Logged at each start
+   and end ("input: Free Camera or the Camera Editor reads the first
+   controller as the second ...", the first 8 then every 100th).
+   ico_input_debug_pad2_routed: 1 while it is so. */
+void ico_input_debug_pad2_claim(void);
+int ico_input_debug_pad2_routed(void);
 /* [gameplay] stick_fix (off by default on every platform, options.h
    ico_opt_stick_fix_default) and the mirror mode: negate stick X, both
    sticks, of the live sources (a script is bytes and is left as
@@ -244,7 +258,10 @@ enum {
    are SDL's extra buttons (SDL_GAMEPAD_BUTTON_MISC1..6: a pad's share,
    capture or microphone button, a GameCube controller's trigger clicks as
    misc3 and misc4, ...), bindable like any button and bound to nothing by
-   default. The two full-pull sources come last: derived from the trigger's
+   default. TOUCHPAD is the touchpad's click (SDL_GAMEPAD_BUTTON_TOUCHPAD:
+   PlayStation 4 and 5 pads; SDL 3.2.31's Android mapping gives one to the
+   first NVIDIA SHIELD controller too), Select's second source by default
+   beside Back. The two full-pull sources come last: derived from the trigger's
    value like the stick directions from the axes (trigger_stages.h), they
    carry no value of their own. */
 enum {
@@ -271,6 +288,7 @@ enum {
     ICO_GP_MISC4,
     ICO_GP_MISC5,
     ICO_GP_MISC6,
+    ICO_GP_TOUCHPAD,
     ICO_GP_BUTTONS, /* count of the value sources, with NONE */
     ICO_GP_LX_NEG = ICO_GP_BUTTONS,
     ICO_GP_LX_POS,
@@ -502,6 +520,15 @@ typedef enum IcoPadKind {
        not read): the Sideways Joy-Con set with no L1 or R1 picture
        (pad_kind.h ico_pad_kind_of_sdl) */
     ICO_PAD_KIND_JOYCON_NO_SHOULDERS,
+    /* SDL's PS4 and PS5 types: the PlayStation 4 / 5 set (the disc's
+       pictures, the touchpad on Select); PS3 and the rest stay PlayStation */
+    ICO_PAD_KIND_PS45,
+    /* by the pad's USB or Bluetooth ids (pad_kind.h ico_pad_kind_of_ids):
+       the Stadia controller, the Amazon Luna controller and the NVIDIA
+       SHIELD controller */
+    ICO_PAD_KIND_STADIA,
+    ICO_PAD_KIND_LUNA,
+    ICO_PAD_KIND_SHIELD,
     ICO_PAD_KIND_COUNT
 } IcoPadKind;
 
@@ -510,7 +537,9 @@ typedef enum IcoPadKind {
    for the Switch Pro Controller and a pair of Joy-Cons, GameCube for SDL's
    GameCube type, Joy-Con for a single left or right Joy-Con (held
    sideways; Joy-Con without shoulders where its mapping has no left and
-   right shoulder buttons); PlayStation for every other type, and when the last press
+   right shoulder buttons), PlayStation 4 / 5 for SDL's PS4 and PS5 types,
+   Stadia, Luna and NVIDIA SHIELD by the pad's ids, whatever its type (pad_kind.h
+   ico_pad_kind_of_ids); PlayStation for every other type, and when the last press
    came from the keyboard, the mouse or the touch screen; PlayStation
    before any press and in the headless build (nothing reports there). */
 int ico_input_last_pad_kind(void);

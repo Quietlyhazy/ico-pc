@@ -685,7 +685,7 @@ checked and any seen with none, and why:
   pictures the spacing keeps, so every presented picture of play is read into tile means on
   the GPU (16 taps a tile) and a still tile that jumps and comes back to where it was within 8
   pictures while its surroundings stay put is an event, logged at once; its jump arms the live check's picture, kept at the
-  highest rank ([ANDROID_DIAGNOSTICS.md](ANDROID_DIAGNOSTICS.md#the-flicker-watch)). At the
+  highest rank ([ANDROID_DIAGNOSTICS_FLICKER.md](ANDROID_DIAGNOSTICS_FLICKER.md#the-flicker-watch)). At the
   check its verdict line joins the two answers: `bench: live N | flicker event: event E: ...;
   its picture against its quiet redraw: the same bytes (the frame draws it so); the native draw
   against the reference path: OUTSIDE the gate in its quiet redraw too: the command: list L
@@ -770,7 +770,7 @@ difference (R, G, B, A); a pixel beyond the level bound is wide.
 | levels a pixel may differ by | 2 | measured 1 with the exact corners on the five Mali-G52 frames; a level of margin for the texture function's modulate and the blend |
 | wide pixels | at most 10 a million of the picture, or 4 | measured none with the exact corners, one in a small shadow target with every corner's own position; single pixels where an alpha test flips on its edge |
 | wide block | none 2 x 2 | a wide run is at most one pixel across either way: no missing, added or moved piece, no seam wider than a pixel |
-| pixels differing at all | at most 500 a million | measured at most 2 pixels of an image (9 a million), about 50 times that |
+| pixels differing at all | at most 5000 a million | about twice the largest share a device's own start-up check has measured, every pixel of it within the levels and none wide: the Mali-G31 on driver g29p1 624 of 229,376 pixels (2,720 a million; issue 253), the Mali-G52 MC2 66 of 262,144 (252 a million; issue 179); the host's fixtures at most 2 pixels of an image (9 a million). At a share of 500 a million, about 50 times the host's, the G31's check failed on the share alone (`port/render/rd_native.h` has the versions) |
 | wide pixels in a shown target (DISPLAY, the presented picture, and SCENE, its source) | none | measured with every prelit kind native on fx-mali-17008: DISPLAY 11 of 233,472 pixels and SCENE 10 of 466,944 differ, by 1 level at most |
 
 The wide allowance is the work targets' (the shadow counts, the aura, the work buffers): their

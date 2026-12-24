@@ -42,12 +42,20 @@ static void testBuild(void)
         UI_OPT_LINK,     UI_OPT_LINK,           UI_OPT_LINK, UI_OPT_LINK,
         UI_OPT_LANGUAGE, UI_OPT_MENU_LANGUAGE,  UI_OPT_DISC, UI_OPT_LINK,
         UI_OPT_LINK,     UI_OPT_REPORT_PICTURE, UI_OPT_LINK, UI_OPT_BACK};
-    static const int apiOpts[] = {UI_OPT_GRAPHICS_API,    UI_OPT_GRAPHICS_ADAPTER,
-                                  UI_OPT_GRAPHICS_APPLY,  UI_OPT_GRAPHICS_KEEP,
-                                  UI_OPT_GRAPHICS_REVERT, UI_OPT_BACK};
-    static const int apiStrs[] = {UI_STR_OPT_GRAPHICS_API, UI_STR_OPT_GRAPHICS_ADAPTER,
-                                  UI_STR_GRAPHICS_APPLY,   UI_STR_GRAPHICS_KEEP,
-                                  UI_STR_GRAPHICS_REVERT,  UI_STR_BACK};
+    static const int apiOpts[] = {UI_OPT_GRAPHICS_API,
+                                  UI_OPT_GRAPHICS_ADAPTER,
+                                  UI_OPT_GRAPHICS_SOFT_WHY,
+                                  UI_OPT_GRAPHICS_APPLY,
+                                  UI_OPT_GRAPHICS_KEEP,
+                                  UI_OPT_GRAPHICS_REVERT,
+                                  UI_OPT_BACK};
+    static const int apiStrs[] = {UI_STR_OPT_GRAPHICS_API,
+                                  UI_STR_OPT_GRAPHICS_ADAPTER,
+                                  UI_STR_GRAPHICS_SOFT_WHY,
+                                  UI_STR_GRAPHICS_APPLY,
+                                  UI_STR_GRAPHICS_KEEP,
+                                  UI_STR_GRAPHICS_REVERT,
+                                  UI_STR_BACK};
     static const int fxOpts[] = {
         UI_OPT_EFFECT_GLOW,      UI_OPT_EFFECT_GLOW_SMOOTH,    UI_OPT_EFFECT_DEPTH_OF_FIELD,
         UI_OPT_EFFECT_SOFTENING, UI_OPT_EFFECT_MOTION_BLUR,    UI_OPT_EFFECT_MOTION_BLUR_STRENGTH,
@@ -251,7 +259,7 @@ static void testBuild(void)
     ui_set_language(UI_LANG_EN);
     ui_settings_install();
     CHECK(labelsAre(UI_PAGE_MAIN, mainOpts, mainStrs, 16), "main page rows");
-    CHECK(labelsAre(UI_PAGE_GRAPHICS, apiOpts, apiStrs, 6), "Graphics page rows");
+    CHECK(labelsAre(UI_PAGE_GRAPHICS, apiOpts, apiStrs, 7), "Graphics page rows");
     CHECK(labelsAre(UI_PAGE_EFFECTS, fxOpts, fxStrs, 9), "effects rows");
     CHECK(labelsAre(UI_PAGE_PICTURE, picOpts, picStrs, 18), "picture rows");
     CHECK(labelsAre(UI_PAGE_DEVELOPER, devOpts, devStrs, 6), "developer rows");
@@ -1032,6 +1040,23 @@ static void testPreset(void)
     ico_video_get(&o);
     CHECK(s_fsAsked > 0 && o.windowMode == ICO_WINDOW_BORDERLESS, "step from the query (%d)",
           o.windowMode);
+    /* issue 253: where the window is the display the row shows the window's
+       mode and a step changes nothing (the option keeps what the player set) */
+    s_fsAnswer = ICO_WINDOW_FULLSCREEN;
+    o.windowMode = ICO_WINDOW_WINDOWED;
+    ico_video_set(&o);
+    ui_settings_set_window_mode_fixed(1);
+    CHECK(strcmp(ui_settings_value_text(UI_OPT_WINDOW_MODE), "Fullscreen") == 0,
+          "fixed: the row shows the window's mode");
+    ui_settings_step(UI_OPT_WINDOW_MODE, 1);
+    ui_settings_step(UI_OPT_WINDOW_MODE, -1);
+    ico_video_get(&o);
+    CHECK(o.windowMode == ICO_WINDOW_WINDOWED, "fixed: a step leaves the option (%d)",
+          o.windowMode);
+    ui_settings_set_window_mode_fixed(0);
+    ui_settings_step(UI_OPT_WINDOW_MODE, -1);
+    ico_video_get(&o);
+    CHECK(o.windowMode == ICO_WINDOW_BORDERLESS, "not fixed: steps again (%d)", o.windowMode);
     ui_settings_set_window_mode_query(NULL);
 
     /* the note: the CRT one under Resolution, only while locked (one line,
@@ -2738,6 +2763,107 @@ static void testStartMusicRow(void)
     CHECK(strcmp(ui_settings_value_text(UI_OPT_START_MUSIC), "On") == 0, "start music: On again");
 }
 
+/* The Volume row (the Master volume, [audio] volume) is the one volume: the
+   start-up screen has no control of it and its music plays under it
+   (port/audio/start_music.h).  The row: first on the page, a value box,
+   100 % with the default, a tenth a step from the nearest tenth stopping
+   at 0 % and 100 %, the output's volume moved with it, the number on
+   disk, from any value a file may hold.  No row is the removed Start-up
+   music volume or Start-up sound: their keys from a test build are read
+   by nothing and kept in the file */
+static double masterUnit(double v)
+{
+    return !(v > 0.0) ? 0.0 : v < 1.0 ? v : 1.0;
+}
+
+static void testMasterRow(void)
+{
+    static const double k_file[] = {0.0,  0.05, 0.1, 0.25, 0.3,  0.449, 0.45,
+                                    0.55, 0.7,  0.9, 0.95, 0.99, 1.0,   1.7};
+    int row = ui_settings_row_of(UI_PAGE_AUDIO, UI_OPT_VOLUME);
+    int labels[16], opts[16], values[16];
+    int n = ui_settings_page_rows(UI_PAGE_AUDIO, labels, opts, values, 16);
+    char p[1024], text[96];
+    IcoToml *t;
+
+    CHECK(n == 8 && row >= 0 && labels[0] == row && values[0] >= 0 && opts[0] == UI_OPT_VOLUME,
+          "Master volume is the Audio page's first row of 8 (%d rows)", n);
+    CHECK(strcmp(ui_str(UI_STR_OPT_VOLUME), "Volume") == 0, "master: the row's label");
+    CHECK(strcmp(ui_settings_value_text(UI_OPT_VOLUME), "100 %") == 0, "master: 100 %% (%s)",
+          ui_settings_value_text(UI_OPT_VOLUME));
+    ui_settings_step(UI_OPT_VOLUME, 1);
+    CHECK(strcmp(ui_settings_value_text(UI_OPT_VOLUME), "100 %") == 0 &&
+              ico_audio_volume_q8() == 256,
+          "master: Right stops at 100 %%");
+    ui_settings_step(UI_OPT_VOLUME, -1);
+    CHECK(strcmp(ui_settings_value_text(UI_OPT_VOLUME), "90 %") == 0 &&
+              ico_config_get_float("audio.volume", -1.0) == 0.9 && ico_audio_volume_q8() == 230,
+          "master: Left is 90 %%, live (%s, %d)", ui_settings_value_text(UI_OPT_VOLUME),
+          ico_audio_volume_q8());
+    ico_config_save();
+    path(p, sizeof(p), "settings_test.toml");
+    t = ico_toml_load(p);
+    CHECK(t != NULL && ico_toml_get_float(t, "audio.volume", 0) == 0.9, "master: 0.9 on disk");
+    ico_toml_free(t);
+    for (int i = 0; i < 12; i++) {
+        ui_settings_step(UI_OPT_VOLUME, -1);
+    }
+    CHECK(strcmp(ui_settings_value_text(UI_OPT_VOLUME), "0 %") == 0 &&
+              ico_config_get_float("audio.volume", -1.0) == 0.0 && ico_audio_volume_q8() == 0,
+          "master: Left stops at 0 %%");
+    /* from any value in a file: a tenth down or up from the nearest tenth,
+       held at 0 and 1, and the row shows it */
+    for (size_t i = 0; i < sizeof(k_file) / sizeof(k_file[0]); i++) {
+        for (int dir = -1; dir <= 1; dir += 2) {
+            const int tenth = (int)(masterUnit(k_file[i]) * 10.0 + 0.5) + dir;
+            const double want = (double)(tenth < 0 ? 0 : tenth > 10 ? 10 : tenth) / 10.0;
+            char cfg[96];
+
+            snprintf(cfg, sizeof(cfg), "version = 1\n[audio]\nvolume = %.3f\n", k_file[i]);
+            useConfig(cfg);
+            snprintf(text, sizeof(text), "%d %%", (int)(masterUnit(k_file[i]) * 100.0 + 0.5));
+            CHECK(strcmp(ui_settings_value_text(UI_OPT_VOLUME), text) == 0,
+                  "master: a file's %.3f shows %s (%s)", k_file[i], text,
+                  ui_settings_value_text(UI_OPT_VOLUME));
+            ui_settings_step(UI_OPT_VOLUME, dir);
+            snprintf(text, sizeof(text), "%d %%", (int)(want * 100.0 + 0.5));
+            CHECK(ico_config_get_float("audio.volume", -1.0) == want &&
+                      strcmp(ui_settings_value_text(UI_OPT_VOLUME), text) == 0,
+                  "master: from %.3f a step %d is %.1f (%s)", k_file[i], dir, want,
+                  ui_settings_value_text(UI_OPT_VOLUME));
+        }
+    }
+    /* the removed rows: no label or value of theirs, their keys change
+       nothing and stay in the file when another key is saved */
+    useConfig("version = 1\n[audio]\nstart_music_volume = 8\nstart_sound = \"ambience\"\n");
+    for (int i = 0; i < n; i++) {
+        const char *v = opts[i] >= 0 ? ui_settings_value_text((UiSettingsOpt)opts[i]) : NULL;
+
+        CHECK(v == NULL || (strcmp(v, "Heal") != 0 && strcmp(v, "Ambience") != 0 &&
+                            strstr(v, "/ 8") == NULL),
+              "removed rows: no Audio row shows their values (row %d)", i);
+        CHECK(strcmp(lt_ext_row_text(labels[i]), "Start-up sound") != 0 &&
+                  strcmp(lt_ext_row_text(labels[i]), "Start-up music volume") != 0,
+              "removed rows: no Audio row is labelled so (row %d)", i);
+    }
+    CHECK(strcmp(ui_settings_value_text(UI_OPT_VOLUME), "100 %") == 0 &&
+              strcmp(ui_settings_value_text(UI_OPT_MUSIC), "100 %") == 0 &&
+              strcmp(ui_settings_value_text(UI_OPT_START_MUSIC), "On") == 0,
+          "removed rows: an old key changes nothing");
+    ui_settings_step(UI_OPT_VOLUME, -1);
+    ico_config_save();
+    t = ico_toml_load(p);
+    CHECK(t != NULL && ico_toml_get_int(t, "audio.start_music_volume", -1) == 8 &&
+              ico_toml_get(t, "audio.start_sound") != NULL &&
+              strstr(ico_toml_get(t, "audio.start_sound"), "ambience") != NULL &&
+              ico_toml_get_float(t, "audio.volume", 0) == 0.9,
+          "removed rows: the old keys are kept in the file beside the new volume");
+    ico_toml_free(t);
+    useConfig("version = 1\n");
+    ico_audio_set_volume(1.0);
+    CHECK(strcmp(ui_settings_value_text(UI_OPT_VOLUME), "100 %") == 0, "master: 100 %% again");
+}
+
 static void testAudio(void)
 {
     char p[1100];
@@ -2763,6 +2889,7 @@ static void testAudio(void)
         CHECK(row >= 0 && has, "audio opt %d has a value box", o);
     }
     testStartMusicRow();
+    testMasterRow();
 
     /* music and effects: 0 % to 100 % in tens, live */
     CHECK(strcmp(ui_settings_value_text(UI_OPT_MUSIC), "100 %") == 0, "music 100 %% (%s)",
@@ -3875,8 +4002,8 @@ static void testList(void)
     lt_ext_reset();
     ui_settings_reset();
     ui_list_build(&l, &def, &count, &st);
-    CHECK(lt_ext_prop_count() == UI_LIST_SLOTS * 2 + 1 && l.colB[0] == -1,
-          "the list adds two rows a slot and the status line (%d)", lt_ext_prop_count());
+    CHECK(lt_ext_prop_count() == UI_LIST_SLOTS * 2 + 3 && l.colB[0] == -1,
+          "the list adds two rows a slot, the status line and two marks (%d)", lt_ext_prop_count());
     memset(&lay, 0, sizeof(lay));
 
     /* refresh counts: every slot filled from its item, empty past the end */
@@ -4116,15 +4243,14 @@ static void testTexturePack(void)
               back->dispY);
         CHECK(back->dispY + back->dispH <= 226, "Back's box ends at %d", back->dispY + back->dispH);
         checkPageFits(UI_PAGE_MAIN, "Main (title, developer mode)");
-        /* the Developer page: its five rows and Back (no Debug menu on
-           the June 2001 demo) */
+        /* the Developer page: its five rows and Back, on every disc */
         openPage(mainL, -1, UI_PAGE_DEVELOPER);
-        CHECK(winShownCount(UI_PAGE_DEVELOPER) == (ICO_JUN26 ? 5 : 6),
+        CHECK(winShownCount(UI_PAGE_DEVELOPER) == 6,
               "Developer: Developer mode, the two dumps, the Debug menu, Free movement, Back (%d)",
               winShownCount(UI_PAGE_DEVELOPER));
         CHECK(rowShown(UI_PAGE_DEVELOPER, UI_OPT_FREE_MOVEMENT),
               "Developer: the Free movement row in developer mode, on every disc");
-        CHECK(rowShown(UI_PAGE_DEVELOPER, UI_OPT_VAR_DEBUG_MENU) == !ICO_JUN26,
+        CHECK(rowShown(UI_PAGE_DEVELOPER, UI_OPT_VAR_DEBUG_MENU),
               "Developer: the Debug menu row in developer mode");
         checkPageFits(UI_PAGE_DEVELOPER, "Developer (title, developer mode)");
         press(0x10);

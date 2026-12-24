@@ -11,6 +11,7 @@
  */
 #include "settings.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -40,6 +41,7 @@
 #include "settings_graphics.h"   /* the Graphics page's rows and Apply */
 #include "settings_backup.h"     /* Extras' Back up your data and Restore from a backup */
 #include "settings_desktop.h"    /* Extras' Add to the applications menu */
+#include "settings_dumps.h"      /* the dumps folder by its path */
 #include "settings_states.h"     /* the Save states page's cards, actions and shortcut latch */
 #include "settings_pause_rows.h" /* the pause rows' places, Achievements' row and shortcut */
 #include "settings_newgame.h"    /* the New Game screen */
@@ -896,9 +898,18 @@ static void buildStatesPage(void);
 static int contProc(int first, int item);
 
 /* the Save states page's geometry (the page: after parentLayout; its state is
-   settings_states.c's) and how it was reached */
-#define ST_Y0 40
-#define ST_PITCH 44
+   settings_states.c's) and how it was reached.  The status line is the
+   other pages' note row (NOTE_Y, where a text of two lines ends above the
+   screen's last line, 225: the descenders at 219 in the European
+   lettering, 221 in the Korean, the tallest); the four cards stand above
+   it: a card's date ends 31 lines under its top, the last one's on line
+   190, nine lines over the status line's capitals (200), and the first
+   card starts ten lines under the header's baseline (26).  At the pitch of
+   44 from 40 the page had before, the last date ended on 204 and the
+   status line had to start at 205, where its second line's baseline was on
+   line 226, off the screen (issue 257). */
+#define ST_Y0 36
+#define ST_PITCH 41
 #define ST_IMG_X 40
 #define ST_IMG_W 72
 #define ST_IMG_H 54 /* y units */
@@ -910,8 +921,12 @@ static int contProc(int first, int item);
 #define ST_INFO_H 20
 #define ST_INFO1_DY 13
 #define ST_INFO2_DY 22
-#define ST_STATUS_Y 205
+#define ST_STATUS_Y NOTE_Y
 #define ST_STATUS_H 30
+/* the cards end above the status line's box */
+_Static_assert(ST_Y0 + ST_PITCH * (UI_STATES_SLOTS - 1) + ST_INFO2_DY + ST_INFO_H / 2 <=
+                   ST_STATUS_Y,
+               "the last card's date ends above the status line");
 
 static int s_stFromPause;     /* opened from the pause menu's row: Back returns there */
 static int s_stFromContinue;  /* opened from the Continue screen: Back returns there */
@@ -959,7 +974,7 @@ static void reportPicture(void)
     }
     s_frameDumpFn();
     fprintf(stderr, "settings: a picture for a bug report in 3 s\n");
-    ui_popup_push(ui_str(UI_STR_REPORT_PICTURE_ARMED), ui_str(UI_STR_REPORT_PICTURE_ARMED_BODY));
+    ui__dumps_armed();
 }
 
 /* Main > Share a bug report (rc builds alone: ICO_RC_TOOLS; Android): the
@@ -1142,12 +1157,12 @@ static const char *fmtText(UiStrId id, const char *want, const int *v, const cha
         fill = fmtMatches(t, want);
     }
     for (; *t != '\0' && n + 1 < size; t++) {
-        char part[96];
+        char num[16];
         if (fill && t[0] == '%' && (t[1] == 'd' || t[1] == 's')) {
+            const char *part = str != NULL ? str : "";
             if (t[1] == 'd') {
-                snprintf(part, sizeof(part), "%d", v[vi++]);
-            } else {
-                snprintf(part, sizeof(part), "%s", str != NULL ? str : "");
+                snprintf(num, sizeof(num), "%d", v[vi++]);
+                part = num;
             }
             for (const char *p = part; *p != '\0' && n + 1 < size; p++) {
                 buf[n++] = *p;
@@ -1407,7 +1422,8 @@ static int extrasMusic(void)
 /* the model viewer's list (port/game/model_viewer.c registers
    it), -1 without one */
 static int (*s_modelsEnter)(void);
-static int (*s_windowModeQuery)(void);  /* the window's truth, when installed */
+static int (*s_windowModeQuery)(void); /* the window's truth, when installed */
+static int s_windowModeFixed;          /* the row not stepped (ui_settings_set_window_mode_fixed) */
 static unsigned (*s_aaMaskQuery)(void); /* the Anti-aliasing list, when installed */
 
 /* the RdAntiAlias values the row offers, a bit each (Off always) */
@@ -2093,7 +2109,11 @@ static int optShown(int opt, int link)
     }
     if (opt == UI_OPT_LINK && link == UI_PAGE_GRAPHICS) {
         /* one renderer and one card: nothing to choose */
-        return ui__gfx_backend_count() >= 2 || ui__gfx_adapter_count() >= 2;
+        return ui__gfx_backend_count() >= 2 || ui__gfx_adapter_count() >= 2 ||
+               ui__gfx_soft_why_shown(); /* or the notice to read again */
+    }
+    if (opt == UI_OPT_GRAPHICS_SOFT_WHY) {
+        return ui__gfx_soft_why_shown();
     }
     if (opt == UI_OPT_GRAPHICS_API) {
         return ui__gfx_backend_count() >= 2;
@@ -2199,17 +2219,8 @@ static int optShown(int opt, int link)
         return ico_opt_developer_mode(); /* pack authors; Free movement */
     }
     if (opt == UI_OPT_VAR_DEBUG_MENU) {
-        /* the game's debug menu; PC port: not on the June 2001 demo, whose
-           debug.c option table and stage select are the preview's */
-        static int demoLogged;
-        if (ico_opt_developer_mode() && ICO_JUN26) {
-            if (!demoLogged) {
-                demoLogged = 1;
-                fprintf(stderr, "variants: the Debug menu is not offered on the June 2001 demo "
-                                "(its debug tables are the preview's)\n");
-            }
-            return 0;
-        }
+        /* the game's debug menu, on every disc (debug.c lists each disc's own
+           rows and switches, the June 2001 demo's included) */
         return ico_opt_developer_mode();
     }
     if (opt == UI_OPT_REPORT_PICTURE) {
@@ -2446,6 +2457,9 @@ void ui_settings_step(UiSettingsOpt opt, int dir)
         break;
     }
     case UI_OPT_WINDOW_MODE:
+        if (s_windowModeFixed) {
+            return; /* the window is the display: nothing to choose (issue 253) */
+        }
         /* from what the window is: Windowed, Borderless, Fullscreen */
         o.windowMode = stepIndex(s_windowModeQuery ? s_windowModeQuery() : o.windowMode,
                                  ICO_WINDOW_COUNT, dir);
@@ -2958,6 +2972,9 @@ static const char *noteText(int strId, char *out, size_t size)
     if (strId == UI_STR_GPU_DRIVER_NOTE_LOST) {
         return fmtText((UiStrId)strId, "s", NULL, gpuFolderText(), out, (unsigned)size);
     }
+    if (strId == UI_STR_REPORT_PICTURE_NOTE) {
+        return ui__dumps_note_text(out, size);
+    }
     if (ui_str_takes_serial((UiStrId)strId)) {
         return ui_str_serial((UiStrId)strId, out, size);
     }
@@ -3278,6 +3295,7 @@ static void buildOptionPage(int id, int header, const int *opts, const int *strs
     case UI_PAGE_GRAPHICS:
         addNote(pg, UI_OPT_GRAPHICS_API, UI_STR_GRAPHICS_API_NOTE);
         addNote(pg, UI_OPT_GRAPHICS_ADAPTER, UI_STR_GRAPHICS_ADAPTER_NOTE);
+        addNote(pg, UI_OPT_GRAPHICS_SOFT_WHY, UI_STR_GRAPHICS_SOFT_WHY_NOTE);
         addNote(pg, UI_OPT_GRAPHICS_APPLY, UI_STR_GRAPHICS_APPLY_NOTE);
         /* the countdown's question under Keep and Revert both (gfxNote) */
         addNote(pg, UI_OPT_GRAPHICS_KEEP, UI_STR_GRAPHICS_KEEP_ASK);
@@ -3456,6 +3474,9 @@ static void buildListPage(int id, int header, const UiListDef *def, int parent)
     if (id == UI_PAGE_MUSIC) {
         buildGalleryBar();
     }
+    /* the window's marks are the list's own (ui_list.c, issue 255) */
+    pg->markUp = pg->list.markUp;
+    pg->markDown = pg->list.markDown;
     for (int i = 0; i < UI_LIST_SLOTS; i++) {
         Row *r = &pg->rows[i];
         r->opt = UI_OPT_LIST;
@@ -3872,12 +3893,20 @@ static void build(void)
                                     UI_PAGE_DEVELOPER,
                                     -1};
     /* the Graphics page (its link needs two or more renderers or cards) */
-    static const int apiOpts[] = {UI_OPT_GRAPHICS_API,    UI_OPT_GRAPHICS_ADAPTER,
-                                  UI_OPT_GRAPHICS_APPLY,  UI_OPT_GRAPHICS_KEEP,
-                                  UI_OPT_GRAPHICS_REVERT, UI_OPT_BACK};
-    static const int apiStrs[] = {UI_STR_OPT_GRAPHICS_API, UI_STR_OPT_GRAPHICS_ADAPTER,
-                                  UI_STR_GRAPHICS_APPLY,   UI_STR_GRAPHICS_KEEP,
-                                  UI_STR_GRAPHICS_REVERT,  UI_STR_BACK};
+    static const int apiOpts[] = {UI_OPT_GRAPHICS_API,
+                                  UI_OPT_GRAPHICS_ADAPTER,
+                                  UI_OPT_GRAPHICS_SOFT_WHY,
+                                  UI_OPT_GRAPHICS_APPLY,
+                                  UI_OPT_GRAPHICS_KEEP,
+                                  UI_OPT_GRAPHICS_REVERT,
+                                  UI_OPT_BACK};
+    static const int apiStrs[] = {UI_STR_OPT_GRAPHICS_API,
+                                  UI_STR_OPT_GRAPHICS_ADAPTER,
+                                  UI_STR_GRAPHICS_SOFT_WHY,
+                                  UI_STR_GRAPHICS_APPLY,
+                                  UI_STR_GRAPHICS_KEEP,
+                                  UI_STR_GRAPHICS_REVERT,
+                                  UI_STR_BACK};
     /* Android's Graphics driver page (its link needs a host) */
     static const int gpuOpts[] = {UI_OPT_GPU_DRIVER, UI_OPT_GPU_ADD, UI_OPT_GPU_ADD_FILE,
                                   UI_OPT_GPU_REMOVE, UI_OPT_BACK};
@@ -3927,7 +3956,7 @@ static void build(void)
                                   UI_STR_OPT_MODEL_PACK,
                                   UI_STR_BACK};
     /* Developer: Developer mode, and what it unlocks: the two dumps and
-       the game's Debug menu (not on the June 2001 demo) */
+       the game's Debug menu */
     static const int devOpts[] = {UI_OPT_DEVELOPER,      UI_OPT_DUMP_TEXTURES, UI_OPT_DUMP_MODELS,
                                   UI_OPT_VAR_DEBUG_MENU, UI_OPT_FREE_MOVEMENT, UI_OPT_BACK};
     static const int devStrs[] = {UI_STR_OPT_DEVELOPER_MODE, UI_STR_OPT_DUMP_TEXTURES,
@@ -4267,6 +4296,11 @@ void ui_settings_set_window_mode_query(int (*fn)(void))
     s_windowModeQuery = fn;
 }
 
+void ui_settings_set_window_mode_fixed(int on)
+{
+    s_windowModeFixed = on != 0;
+}
+
 void ui_settings_set_aa_mask_query(unsigned (*fn)(void))
 {
     s_aaMaskQuery = fn;
@@ -4436,7 +4470,9 @@ static void placeTitle(void)
    rows.  The places are ui__pause_geom's from Options' line: the game's 20
    lines with one row, 16 with two or more (Options 50, Photo mode 66, Save
    states 82, Achievements 98, Back 114, End Game 136: with all three End
-   Game moves 16 lines below its data place, ui__pause_end_dy).  The rows'
+   Game moves 16 lines below its data place, ui__pause_end_dy, and with any
+   shown it stays 22 lines under Back, ui__pause_end_at: the North American
+   and 2001 discs' End Game is 10 lines higher in the data).  The rows'
    letters start where the pause rows' do. */
 static void placePause(void)
 {
@@ -4477,7 +4513,8 @@ static void placePause(void)
     }
     back->dispY = opt->dispY + g.back;
     if (ui__pause_end_dy() >= 0) {
-        texProperty[ROW_PAUSE_END].dispY = opt->dispY + ui__pause_end_dy() + g.endDrop;
+        texProperty[ROW_PAUSE_END].dispY =
+            opt->dispY + ui__pause_end_at(shown[0] + shown[1] + shown[2]);
     }
     if (prev == ROW_PAUSE_OPTIONS) {
         opt->downItem = ROW_PAUSE_BACK;
@@ -5886,6 +5923,13 @@ int ui_settings_row_shown(int label)
     return 0;
 }
 
+const UiList *ui_settings_page_list(UiSettingsPage page)
+{
+    return s_built && page >= 0 && page < UI_PAGE_COUNT && s_pages[page].isList
+               ? &s_pages[page].list
+               : NULL;
+}
+
 int ui_settings_page_marks(UiSettingsPage page, int *up, int *down)
 {
     const int ok = s_built && page >= 0 && page < UI_PAGE_COUNT;
@@ -6091,6 +6135,11 @@ static int gfxProc(const Row *r, int flags)
         ui__gfx_apply();
         return 1;
     }
+    if (r->opt == UI_OPT_GRAPHICS_SOFT_WHY) {
+        POSITIVE_SE();
+        ui__gfx_soft_why(); /* the start's notice again (issue 243) */
+        return 1;
+    }
     if (r->opt == UI_OPT_GRAPHICS_KEEP) {
         POSITIVE_SE();
         s_dirtyConfig |= ui__gfx_keep();
@@ -6102,6 +6151,53 @@ static int gfxProc(const Row *r, int flags)
         return 1;
     }
     return 0;
+}
+
+/* A shown note's place.  The note row (NOTE_Y) has room for two lines above
+   the screen's last line; a note of more (the Graphics driver page's after
+   a loss on the phone's own driver, which names the drivers folder's path:
+   three lines and more in every language) stands as many lines higher as
+   it has past two, down to the end of the last row's box, so its last
+   line ends where a two-line note's does.  A note the page has no room
+   for is named in the log. */
+#define NOTE_LINES 2
+
+static void noteRoom(const Page *pg, int id, int note)
+{
+    float top = 0.0f, bottom = 0.0f;
+    int y = NOTE_Y;
+    const int n = lt_ext_row_text_lines(note, &top, &bottom);
+    if (n > NOTE_LINES) {
+        int shown[MAX_ROWS], y0 = 0, pitch = 0;
+        float desc = 0.0f, cap = 0.0f;
+        ui_menu_font_metrics(lt_ext_row_size(note), NULL, &desc, &cap);
+        /* the lines' pitch, field lines, from the lettering as it stands */
+        const float step = (bottom - top - (cap + desc) * 0.5f) / (float)(n - 1);
+        const int up = (int)ceilf((float)(n - NOTE_LINES) * step);
+        const int rows = pageShown(pg, id, shown);
+        (void)pagePlaces(id, &y0, &pitch);
+        /* the last row's box ends here (a line past the pitch: ROW_H) */
+        const int end = y0 + pitch * ((rows < WIN_SLOTS ? rows : WIN_SLOTS) - 1) + ROW_H / 2;
+        y = NOTE_Y - up;
+        if (y < end) {
+            static unsigned s_lines;
+            const unsigned k = ++s_lines;
+            y = end < NOTE_Y ? end : NOTE_Y;
+            /* a note set smaller (settings_dumps.c) can fit there whole */
+            if (bottom + (float)(y - P(note)->dispY) <= (float)LT_EXT_SCREEN_BOTTOM - 3.0f) {
+                P(note)->dispY = y;
+                return;
+            }
+            if (k <= 8 || k % 1000 == 0) {
+                fprintf(stderr,
+                        "settings: page %d note of %d lines has room for %d (rows to line %d): "
+                        "\"%s\" (%u)\n",
+                        id, n, NOTE_LINES + (int)((float)(NOTE_Y - y) / step), end,
+                        lt_ext_row_text(note), k);
+            }
+        }
+    }
+    P(note)->dispY = y;
 }
 
 static void refreshPage(Page *pg, int id, int cur)
@@ -6162,6 +6258,10 @@ static void refreshPage(Page *pg, int id, int cur)
                 liveNoteText(r->note, text);
             }
         }
+        if (r->opt == UI_OPT_REPORT_PICTURE && r->note >= 0) {
+            ui__dumps_note(r->note);
+            liveNote = 1;
+        }
         if (ui__diff_opt(r->opt)) {
             /* the draft's value and the disc choose the note; the count
                greyed while there is no limit */
@@ -6170,6 +6270,8 @@ static void refreshPage(Page *pg, int id, int cur)
             lt_ext_set_dim(r->value, ui__diff_dimmed(r->opt));
         } else if (r->opt == UI_OPT_VAR_NO_LOOK) {
             r->noteStr = ui__variant_note(r->opt, UI_STR_OPT_VAR_NO_LOOK_NOTE);
+        } else if (r->opt == UI_OPT_GRAPHICS_API) {
+            r->noteStr = ui__gfx_api_note(); /* issue 243: drawn by the processor */
         }
         if (r->opt == UI_OPT_EFFECT_GLOW_SMOOTH) {
             /* locked: the note says when the row matters (it shows always) */
@@ -6209,6 +6311,9 @@ static void refreshPage(Page *pg, int id, int cur)
             }
             if (cur == r->label && (!lockedNote(r) || locked) && !charsNoteHidden(id, r)) {
                 lt_mask_property(r->note, 0);
+                if (id != UI_PAGE_CHARACTERS) { /* charactersPlace places its own */
+                    noteRoom(pg, id, r->note);
+                }
             }
         }
     }

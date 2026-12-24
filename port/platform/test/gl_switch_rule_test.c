@@ -16,6 +16,13 @@
  *   start     a start on OpenGL ES that did not come up goes on with
  *             Vulkan where the build has it; no other renderer has a way
  *             back here (Automatic's own order is window_host.c's);
+ *   walk      Automatic's walk (issue 243): a Vulkan that did not start
+ *             (its first swapchain or its device) goes on to OpenGL, then
+ *             OpenGL ES; a software Vulkan with OpenGL on a chip takes
+ *             OpenGL; every API software ends on Vulkan with software
+ *             allowed; OpenGL ES held: back to the software OpenGL; a
+ *             build of Vulkan alone; the player's choice untouched;
+ *             Windows' order without OpenGL ES or a refusal;
  *   wired     window_switch.c and window_host.c call each rule (read from
  *             the sources: the rules would pass with nobody using them).
  */
@@ -104,6 +111,153 @@ static void testAutoLastResort(void)
 #endif
 }
 
+/* the builds' renderers for the walk's tests */
+static const char *s_linked[8];
+
+static int fakeLinked(const char *name)
+{
+    for (int i = 0; s_linked[i] != NULL; i++) {
+        if (strcmp(s_linked[i], name) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void link3(const char *a, const char *b, const char *c)
+{
+    s_linked[0] = a;
+    s_linked[1] = b;
+    s_linked[2] = c;
+    s_linked[3] = NULL;
+}
+
+static const char *const kOrder[] = {"d3d12", "opengl"};
+
+static IcoAutoFacts facts(int linuxDesktop, int chosen, const char *held)
+{
+    IcoAutoFacts f;
+    memset(&f, 0, sizeof f);
+    f.order = kOrder;
+    f.n = 2;
+    f.linuxDesktop = linuxDesktop;
+    f.chosen = chosen;
+    f.linked = fakeLinked;
+    f.glesHeld = held;
+    return f;
+}
+
+/* Automatic's walk (ico_auto_walk_next, issue 243) */
+static void testAutoWalk(void)
+{
+    IcoAutoWalk w;
+    IcoAutoFacts f;
+    const char *held = "x";
+
+    /* a Vulkan whose window's first swapchain could not be made (or whose
+       device could not be made: the walk is told only that it did not
+       start) goes on to OpenGL, then OpenGL ES, then nothing */
+    link3("vulkan", "opengl", "opengles");
+    f = facts(1, 0, NULL);
+    memset(&w, 0, sizeof w);
+    CHECK(ico_auto_refuse_software(1, 0, w.final) == 1);
+    CHECK_STR(ico_auto_walk_next(&w, &f, "vulkan", 0, &held), "opengl");
+    CHECK(held == NULL);
+    CHECK_STR(ico_auto_walk_next(&w, &f, "opengl", 0, NULL), "opengles");
+    CHECK(ico_auto_walk_next(&w, &f, "opengles", 0, NULL) == NULL);
+    CHECK(w.passed[0] == '\0' && !w.final);
+
+    /* a software Vulkan and OpenGL on a graphics chip: OpenGL, which
+       starts (the walk is not asked again); its try still refuses software */
+    memset(&w, 0, sizeof w);
+    CHECK_STR(ico_auto_walk_next(&w, &f, "vulkan", 1, NULL), "opengl");
+    CHECK_STR(w.passed, "vulkan");
+    CHECK(ico_auto_refuse_software(1, 0, w.final) == 1);
+
+    /* every API software: OpenGL, OpenGL ES, then Vulkan again with its
+       software device taken; nothing after that */
+    memset(&w, 0, sizeof w);
+    CHECK_STR(ico_auto_walk_next(&w, &f, "vulkan", 1, NULL), "opengl");
+    CHECK_STR(ico_auto_walk_next(&w, &f, "opengl", 1, NULL), "opengles");
+    CHECK(!w.final);
+    CHECK_STR(ico_auto_walk_next(&w, &f, "opengles", 1, NULL), "vulkan");
+    CHECK(w.final == 1);
+    CHECK(ico_auto_refuse_software(1, 0, w.final) == 0);
+    CHECK(ico_auto_walk_next(&w, &f, "vulkan", 0, NULL) == NULL);
+
+    /* Vulkan did not start at all, OpenGL software, OpenGL ES held by a
+       compile thread: back to OpenGL, the choice before the rule */
+    f = facts(1, 0, "held by a compile");
+    memset(&w, 0, sizeof w);
+    CHECK_STR(ico_auto_walk_next(&w, &f, "vulkan", 0, NULL), "opengl");
+    held = NULL;
+    CHECK_STR(ico_auto_walk_next(&w, &f, "opengl", 1, &held), "opengl");
+    CHECK_STR(held, "held by a compile");
+    CHECK(w.final == 1);
+
+    /* a software Vulkan in a build without OpenGL or OpenGL ES: Vulkan
+       again at once */
+    s_linked[0] = "vulkan";
+    s_linked[1] = NULL;
+    f = facts(1, 0, NULL);
+    memset(&w, 0, sizeof w);
+    CHECK_STR(ico_auto_walk_next(&w, &f, "vulkan", 1, NULL), "vulkan");
+    CHECK(w.final == 1);
+
+    /* the player's choice: no walk, no refusal */
+    link3("vulkan", "opengl", "opengles");
+    f = facts(1, 1, NULL);
+    memset(&w, 0, sizeof w);
+    CHECK(ico_auto_walk_next(&w, &f, "vulkan", 1, NULL) == NULL);
+    CHECK(ico_auto_refuse_software(1, 1, 0) == 0);
+
+    /* Windows: Direct3D 12 then OpenGL, no OpenGL ES, never a refusal; the
+       restart's Direct3D 12 marked first is skipped */
+    link3("vulkan", "d3d12", "opengl");
+    f = facts(0, 0, NULL);
+    memset(&w, 0, sizeof w);
+    CHECK(ico_auto_refuse_software(0, 0, 0) == 0);
+    CHECK_STR(ico_auto_walk_next(&w, &f, "vulkan", 0, NULL), "d3d12");
+    CHECK_STR(ico_auto_walk_next(&w, &f, "d3d12", 0, NULL), "opengl");
+    CHECK(ico_auto_walk_next(&w, &f, "opengl", 0, NULL) == NULL);
+    memset(&w, 0, sizeof w);
+    ico_auto_walk_mark(&w, &f, "d3d12");
+    CHECK_STR(ico_auto_walk_next(&w, &f, "vulkan", 0, NULL), "opengl");
+
+    /* a try the window could not set up (NULL failed): the next one */
+    link3("vulkan", "opengl", "opengles");
+    f = facts(1, 0, NULL);
+    memset(&w, 0, sizeof w);
+    CHECK_STR(ico_auto_walk_next(&w, &f, "vulkan", 0, NULL), "opengl");
+    CHECK_STR(ico_auto_walk_next(&w, &f, NULL, 0, NULL), "opengles");
+
+    /* the walk's time: each try that did not start counted with what it
+       took, whatever the walk does next (every API software: three tries
+       before Vulkan's second start), and its words for the lines */
+    {
+        char t[64];
+
+        memset(&w, 0, sizeof w);
+        CHECK_STR(ico_auto_walk_spent_text(&w, t, sizeof t), "no try before it");
+        ico_auto_walk_spent(&w, 210000000ull);
+        CHECK_STR(ico_auto_walk_next(&w, &f, "vulkan", 1, NULL), "opengl");
+        CHECK_STR(ico_auto_walk_spent_text(&w, t, sizeof t), "1 try that did not start, 0.21 s");
+        ico_auto_walk_spent(&w, 330000000ull);
+        CHECK_STR(ico_auto_walk_next(&w, &f, "opengl", 1, NULL), "opengles");
+        ico_auto_walk_spent(&w, 300000000ull);
+        CHECK_STR(ico_auto_walk_next(&w, &f, "opengles", 1, NULL), "vulkan");
+        CHECK(w.final == 1 && w.failedTries == 3 && w.spentNs == 840000000ull, "%u %llu",
+              w.failedTries, (unsigned long long)w.spentNs);
+        CHECK_STR(ico_auto_walk_spent_text(&w, t, sizeof t), "3 tries that did not start, 0.84 s");
+        /* the walk's steps do not touch the count, and a short buffer ends */
+        CHECK(ico_auto_walk_next(&w, &f, "vulkan", 0, NULL) == NULL && w.failedTries == 3);
+        ico_auto_walk_spent_text(&w, t, 8);
+        CHECK(strlen(t) == 7, "%s", t);
+        ico_auto_walk_spent(NULL, 1);
+        CHECK(ico_auto_walk_spent_text(NULL, NULL, 0) == NULL);
+    }
+}
+
 /* Android's one SDL window (it is never made again in the process): a
    switch of the same window kind keeps it; Vulkan <-> OpenGL ES is the
    restart's, never a destroy and create; desktops make a new one */
@@ -119,6 +273,61 @@ static void testReuse(void)
 }
 
 /* the Graphics API row: OpenGL ES only after the probe's CAN, or running */
+/* issue 253: a handheld whose screen has one mode (640x480) under SDL's
+   kmsdrm, the option at its default (Windowed, 960x720) */
+static void testDisplayOnly(void)
+{
+    enum { WINDOWED = 0, BORDERLESS = 1, FULL = 2 };
+
+    static const IcoDisplaySize one[] = {{640, 480}};
+    static const IcoDisplaySize three[] = {{0, 0}, {1280, 720}, {640, 480}};
+
+    CHECK(ico_window_display_only("kmsdrm") == 1);
+    CHECK(ico_window_display_only("vivante") == 1);
+    CHECK(ico_window_display_only("x11") == 0);
+    CHECK(ico_window_display_only("wayland") == 0);
+    CHECK(ico_window_display_only("windows") == 0);
+    CHECK(ico_window_display_only("cocoa") == 0);
+    CHECK(ico_window_display_only("KMSDRM") == 0); /* SDL's own spelling only */
+    CHECK(ico_window_display_only("") == 0);
+    CHECK(ico_window_display_only(NULL) == 0);
+
+    /* the reporter's device: the default window becomes the display's mode */
+    IcoWindowPlace p = ico_window_start_place("kmsdrm", WINDOWED, FULL, 960, 720, 640, 480, one, 1);
+    CHECK(p.displayOnly == 1 && p.changed == 1);
+    CHECK(p.mode == FULL && p.w == 640 && p.h == 480);
+    /* Borderless too; Fullscreen asked: the mode stands, the size is the display's */
+    p = ico_window_start_place("kmsdrm", BORDERLESS, FULL, 960, 720, 640, 480, one, 1);
+    CHECK(p.mode == FULL && p.w == 640 && p.h == 480 && p.changed == 1);
+    p = ico_window_start_place("kmsdrm", FULL, FULL, 960, 720, 640, 480, one, 1);
+    CHECK(p.mode == FULL && p.w == 640 && p.h == 480 && p.changed == 1);
+    /* the display's own mode is the one lit, whatever else the list holds */
+    p = ico_window_start_place("kmsdrm", WINDOWED, FULL, 960, 720, 640, 480, three, 3);
+    CHECK(p.w == 640 && p.h == 480);
+    /* the desktop mode unknown: the first listed mode with a size */
+    p = ico_window_start_place("kmsdrm", WINDOWED, FULL, 960, 720, 0, 0, three, 3);
+    CHECK(p.mode == FULL && p.w == 1280 && p.h == 720 && p.changed == 1);
+    p = ico_window_start_place("kmsdrm", WINDOWED, FULL, 960, 720, 0, 480, three, 3);
+    CHECK(p.w == 1280 && p.h == 720);
+    /* nothing known: fullscreen at the size asked, SDL chooses the mode */
+    p = ico_window_start_place("kmsdrm", WINDOWED, FULL, 960, 720, 0, 0, NULL, 0);
+    CHECK(p.mode == FULL && p.w == 960 && p.h == 720 && p.changed == 1);
+    p = ico_window_start_place("kmsdrm", FULL, FULL, 960, 720, 0, 0, three, 1);
+    CHECK(p.mode == FULL && p.w == 960 && p.h == 720 && p.changed == 0);
+    /* a display that is 960x720 and Fullscreen asked: nothing changed */
+    p = ico_window_start_place("kmsdrm", FULL, FULL, 960, 720, 960, 720, NULL, 0);
+    CHECK(p.displayOnly == 1 && p.changed == 0);
+
+    /* a desktop: every mode as asked, the display's modes not consulted */
+    for (int m = WINDOWED; m <= FULL; m++) {
+        p = ico_window_start_place("x11", m, FULL, 960, 720, 640, 480, one, 1);
+        CHECK(p.displayOnly == 0 && p.changed == 0);
+        CHECK(p.mode == m && p.w == 960 && p.h == 720);
+    }
+    p = ico_window_start_place(NULL, WINDOWED, FULL, 960, 720, 640, 480, one, 1);
+    CHECK(p.displayOnly == 0 && p.changed == 0 && p.mode == WINDOWED && p.w == 960);
+}
+
 static void testRow(void)
 {
     static const char *const all[3] = {"vulkan", "opengles", "opengl"};
@@ -188,6 +397,7 @@ static void testWired(void)
 {
     char *sw = slurp("port/platform/window_switch.c");
     char *host = slurp("port/platform/window_host.c");
+    char *place = slurp("port/platform/window_place.c");
     CHECK(sw != NULL && strstr(sw, "ico_gl_switch_refusal(") != NULL, "refusal not called");
     CHECK(sw != NULL && strstr(sw, "ico_gl_wait_limit_s(") != NULL, "limit not called");
     CHECK(sw != NULL && strstr(sw, "ico_switch_watch_s(") != NULL, "watch not called");
@@ -195,8 +405,54 @@ static void testWired(void)
     /* Automatic's last resort is the start's (window_fallback_backend), on
        the build's own answer, and both ways back pass the player's choice */
     CHECK(host != NULL &&
-              strstr(host, "ico_auto_last_resort(ICO_LINUX_DESKTOP_BUILD, backendExplicit") != NULL,
-          "the last resort is not called by the start");
+              strstr(host, "ico_auto_walk_next(&s_walk, &f, failedName, softPassed") != NULL,
+          "the walk is not called by the start");
+    CHECK(host != NULL && strstr(host, "f.linuxDesktop = ICO_LINUX_DESKTOP_BUILD;") != NULL &&
+              strstr(host, "f.chosen = backendExplicit ? 1 : 0;") != NULL,
+          "the walk is not given the build and the choice");
+    /* issue 243: the start's try refuses a software device by the rule,
+       and the switch is off again after it */
+    CHECK(host != NULL &&
+              strstr(host, "ico_auto_refuse_software(ICO_LINUX_DESKTOP_BUILD, backendExplicit, "
+                           "s_walk.final)") != NULL &&
+              strstr(host, "rhi_soft_set_refused(false);") != NULL,
+          "the start's refusal is not the rule's");
+    /* the walk's time is counted per try that did not start, from the
+       try's window (open_window), and said in the line that ends a search
+       on the processor */
+    CHECK(host != NULL &&
+              strstr(host, "ico_auto_walk_spent(&s_walk, SDL_GetTicksNS() - s_tryT0);") != NULL &&
+              strstr(host, "open_window:\n    s_tryT0 = SDL_GetTicksNS();") != NULL &&
+              strstr(host, "drawn by the processor (the search: %s, at every start") != NULL,
+          "the walk's time is not counted or not said");
+    /* issue 253: every try's window is made at the rule's place (the
+       display's mode where the video driver has no window manager), the
+       option is not written for it and the row is held */
+    CHECK(host != NULL &&
+              strstr(host, "window_start_place(start.windowMode, WINDOW_W, WINDOW_H);") != NULL &&
+              strstr(host, "window_create(place.mode, place.w, place.h,") != NULL &&
+              strstr(host, "window_attach(place.mode);") != NULL && place != NULL &&
+              strstr(place, "ico_window_start_place(driver, mode, ICO_WINDOW_FULLSCREEN,") != NULL,
+          "the start's window is not made at the rule's place");
+    CHECK(host != NULL && strstr(host, "if (request && window_place_keeps(") != NULL &&
+              strstr(host, "ui_settings_set_window_mode_fixed(window_place_display_only());") !=
+                  NULL,
+          "a display-only driver's window mode is asked of SDL, or its row steps");
+    free(place);
+    /* the window tests name their renderer (a chosen one never walks), so
+       a run on a software Vulkan (CI's lavapipe) starts on it at once and
+       tests the renderer its name says */
+    {
+        static const char *const kWindowTests[] = {"port/platform/test/backend_switch.cmake",
+                                                   "port/platform/test/gl_compile_hold.cmake"};
+        for (size_t i = 0; i < sizeof kWindowTests / sizeof kWindowTests[0]; i++) {
+            char *t = slurp(kWindowTests[i]);
+            CHECK(t != NULL && strstr(t, "\\nbackend=vulkan\\n") != NULL,
+                  "%s does not choose its renderer: on a software device its start would walk",
+                  kWindowTests[i]);
+            free(t);
+        }
+    }
     int chosenPassed = 0;
     for (const char *p = host;
          p != NULL && (p = strstr(p, "ico_gles_start_fallback(backend,")) != NULL; p++) {
@@ -256,7 +512,9 @@ int main(void)
     testWatch();
     testStart();
     testAutoLastResort();
+    testAutoWalk();
     testReuse();
+    testDisplayOnly();
     testRow();
     testProbeMark();
     testWired();

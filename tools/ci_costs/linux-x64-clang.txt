@@ -55,6 +55,7 @@ camera_wall 0.00
 camera_wall_stage 0.00
 capsule 0.00
 capture_trigger 0.00
+card_route 1.5  # estimate: a local time on the build host (linux-x64, gcc, 1.2 s): fake bridge programs, one waited 0.15 s for, one ended by SIGKILL 1 s after its SIGTERM
 cdvd_host 0.49
 char_packet 0.01  # estimate: 0.0 s local (a hand build and run of char_packet_test, 2026-12-18) x 0.95
 charfile_image 0.00
@@ -107,7 +108,10 @@ diag 46.52
 diag179_fs 0.00
 diag179_plan 12.20
 diag_libs 0.01
-diag_switch 6.78
+diag_switch 13.50
+diagnose_child 2.00  # estimate: unmeasured, seven /bin/sh children, two held to a 0.3-0.4 s limit
+diagnose_report 0.02  # estimate: unmeasured, a few small files under the build folder
+diagnose_verdict 0.01  # estimate: unmeasured, pure functions over fake results
 difficulty 0.01
 difficulty_aug6 0.00
 difficulty_cn 0.00
@@ -145,6 +149,7 @@ ee_layout_fresh_jun26 0.12
 ee_layout_fresh_kor 0.10
 ee_layout_fresh_ntsc 0.09
 elf_floor_selftest 0.02  # estimate: 0.0 s local (merge-wt_CHROMEOS-20261214T175332Z.rest.log) x 0.95
+end_watch 0.05  # estimate: unmeasured, a new test of about 20 short child processes
 env_bits 0.00
 exit_bus 0.65
 exit_info 0.01
@@ -188,11 +193,13 @@ gfx_trial 0.01
 gl_kind_check 0.30
 gl_kind_selftest 0.05
 gl_switch_rule 0.01
+gles_library 0.01  # estimate: unmeasured, a new test of pure functions
 gles_probe 0.10
 glibc_floor_probe 0.02  # estimate: 0.0 s local (merge-wt_CHROMEOS-20261214T175332Z.rest.log) x 0.95
 glibc_floor_probe_unbound 0.02  # estimate: 0.0 s local (merge-wt_CHROMEOS-20261214T175332Z.rest.log) x 0.95
 glibc_floor_same 0.01  # estimate: 0.0 s local (merge-wt_CHROMEOS-20261214T175332Z.rest.log) x 0.95
 gltf 0.10
+gpu_access_linux 0.02  # estimate: unmeasured, a new test of seven fake roots (about desktop_entry's time)
 gpu_driver 0.02
 gpu_hang 0.00
 gpu_sysfs 0.00
@@ -293,6 +300,7 @@ model_viewer_rows_kor 0.00
 model_viewer_rows_ntsc 0.00
 modelpack 1.29
 modelpack_gl 0.91
+motion_viewer 0.01  # estimate: a local time under 0.01 s (a CPU test: one game file over the allocator)
 mouse_camera 0.00
 movie_pad 0.00
 native_frame_check_selftest 0.06
@@ -325,7 +333,7 @@ pace_policy 0.01
 pace_rate 2.23
 package_textures 0.95
 pad_caps 0.01
-pad_glyphs 5.40  # estimate: 2.57 x 2.1 (the local time of pad_glyphs_test with the Nintendo 64, Xbox One / Series and Select pictures over main 0a361dc7f's, 6.36 / 2.73 s and 7.50 / 3.82 s)
+pad_glyphs 6.48  # estimate: 5.40 x 1.2 (the local time of pad_glyphs_test with the NVIDIA SHIELD set and the first Xbox Back over int/v0127 9419a04e8's, 11.1 / 9.2 s)
 pad_invert 0.01
 pad_kind 0.00
 pad_light 0.01
@@ -449,6 +457,7 @@ rd_blur.4of4_gl 183.69
 rd_blur.cases 0.01
 rd_blur_glow_fold_tile 107.66
 rd_blur_glow_fold_tile_on 106.83
+rd_blur_glow_off_static 24.84  # estimate: 14.5 s in the build guest x 1.71 (rd_blur_glow_fold_tile's own ratio, 62.85 s there)
 rd_boot_present 0.00
 rd_boot_present_gl 0.00
 rd_cache_name 0.00
@@ -1504,6 +1513,7 @@ rhi_gl_compile_hold_later 14.00
 rhi_gl_compile_hold_others 10.00
 rhi_gl_compute 0.04
 rhi_gl_cpu_clock 0.50
+rhi_gl_current 0.01
 rhi_gl_es_needs 0.01
 rhi_gl_gl42 1.06
 rhi_gl_gl42_refused 0.04
@@ -1653,6 +1663,10 @@ settings_discs_jpn 0.14
 settings_discs_jun26 0.12
 settings_discs_kor 0.15
 settings_discs_ntsc 0.12
+settings_dumps 0.09  # estimate: settings_adapter in this table (popups and notes in every language, as this one)
+settings_dumps_cn 0.01  # estimate: settings_adapter in this table (popups and notes in every language, as this one)
+settings_dumps_jpn 0.03  # estimate: settings_adapter in this table (popups and notes in every language, as this one)
+settings_dumps_kor 0.03  # estimate: settings_adapter in this table (popups and notes in every language, as this one)
 settings_extra 3.60
 settings_extra_aug6 0.28
 settings_extra_cn 0.09
@@ -1677,6 +1691,13 @@ settings_kb2 0.05
 settings_kb2_cn 0.02
 settings_kb2_jpn 0.03
 settings_kb2_kor 0.05
+settings_marks 0.20  # estimate: 4 x settings_kb2's time (the same fixture; 0.8 s against 0.2 s locally)
+settings_marks_aug6 0.20  # estimate: 4 x settings_kb2's time (the same fixture; 0.8 s against 0.2 s locally)
+settings_marks_cn 0.20  # estimate: 4 x settings_kb2's time (the same fixture; 0.8 s against 0.2 s locally)
+settings_marks_jpn 0.20  # estimate: 4 x settings_kb2's time (the same fixture; 0.8 s against 0.2 s locally)
+settings_marks_jun26 0.20  # estimate: 4 x settings_kb2's time (the same fixture; 0.8 s against 0.2 s locally)
+settings_marks_kor 0.20  # estimate: 4 x settings_kb2's time (the same fixture; 0.8 s against 0.2 s locally)
+settings_marks_ntsc 0.20  # estimate: 4 x settings_kb2's time (the same fixture; 0.8 s against 0.2 s locally)
 settings_kor 0.01
 settings_light 0.26
 settings_light_cn 0.11
@@ -1742,6 +1763,8 @@ spu2_render_crc 9.90
 stage_disp 0.00
 stall_coincide 0.01
 start_box 0.00
+start_guard 0.01  # estimate: unmeasured, a new test of pure functions
+win_bridge 6.1  # estimate: a local time on the build host (linux-x64, gcc), its waits at their limits
 start_lettering 0.08
 start_letters 0.01
 start_letters_disc_aug6 0.01
@@ -1923,6 +1946,7 @@ weapon_kinds_disc_jun26 0.00
 weapon_kinds_disc_kor 0.00
 weapon_kinds_disc_ntsc 0.00
 window_scene 0.00
+window_soft 0.05  # estimate: a local time on the build host (linux-x64, gcc): made-up facts, no child process
 window_video 0.00
 yorda_look 0.00
 yorda_trip 0.00

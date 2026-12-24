@@ -86,7 +86,7 @@ set(_ui_string_srcs strings.c strings_en.c strings_fr.c strings_de.c strings_it.
                     strings_ru_cobra838.c strings_pt_br.c)
 
 # the button pictures of other controllers and the two full-pull pictures
-# (pad_glyphs.c over the 114 SVG files pad_glyphs.cmake embeds:
+# (pad_glyphs.c over the 136 SVG files pad_glyphs.cmake embeds:
 # _ui_pad_glyph_data)
 include("${CMAKE_CURRENT_SOURCE_DIR}/pad_glyphs.cmake")
 
@@ -98,6 +98,7 @@ set(_ui_sources
     menu_text_discs.c
     pad_glyphs.c
     popup.c
+    soft_notice.c
     start_lettering.c
     ui_fps_text.c
     ${_ui_string_srcs}
@@ -109,7 +110,7 @@ set(_ui_sources
 ico_include_dirs(common _ico_ui_game_incs)
 set_source_files_properties(layout_ext.c menu_font.c menu_text.c menu_text_discs.c popup.c settings.c start_lettering.c ui_fps_text.c
                             settings_newgame.c settings_states.c settings_pause_rows.c settings_step.c ui_list.c settings_ra.c
-                            settings_kb2.c settings_remap.c settings_wrap.c
+                            settings_kb2.c settings_remap.c settings_wrap.c settings_dumps.c
                             ui_hint.c gallery.c photo_ui.c ui_mouse.c touch_ui.c ui_fps.c
                             touch_edit_ui.c subtitle_text.c PROPERTIES
                             COMPILE_OPTIONS "-Wno-strict-prototypes")
@@ -146,6 +147,7 @@ function(ico_ui_settings name)
     # the Graphics page's rows and Apply (settings_graphics.c)
     # Extras' Back up your data and Restore from a backup (settings_backup.c)
     # Extras' Add to the applications menu (settings_desktop.c)
+    # the bug-report dumps folder by its full path (settings_dumps.c)
     # the Save states page's cards, actions and F6 latch (settings_states.c)
     # the pause menu's port rows' places, its Achievements row and the
     # Achievements page's shortcut (settings_pause_rows.c)
@@ -171,7 +173,7 @@ function(ico_ui_settings name)
     # a community translation's subtitles as text (subtitle_text.c, jimaku.c's
     # hook, over port/game's tables: subtitles_ru_bobttz.c, subtitles_ru_cobra838.c,
     # subtitles_pt_br.c)
-    target_sources(${name} PRIVATE settings.c settings_graphics.c settings_backup.c settings_desktop.c
+    target_sources(${name} PRIVATE settings.c settings_graphics.c settings_backup.c settings_desktop.c settings_dumps.c
                                    settings_states.c settings_pause_rows.c settings_unused.c settings_variants.c settings_zoom_keep.c settings_stages.c settings_light.c settings_ra.c settings_upscale.c settings_step.c settings_audio.c ui_list.c
                                    settings_newgame.c settings_difficulty.c settings_pads.c settings_kb2.c settings_remap.c settings_wrap.c settings_language.c ui_hint.c gallery.c photo_ui.c ui_mouse.c ui_mouse_geom.c
                                    ui_lang.c touch_edit_ui.c subtitle_text.c
@@ -291,6 +293,11 @@ ico_settings_test(settings_adapter_test test/settings_adapter_test.c)
 # the page with the switch off and on, her capture (keys only), Square,
 # Reset and what is written
 ico_settings_test(settings_kb2_test test/settings_kb2_test.c)
+# settings_marks_test: the window's up and down marks (issue 255): the list
+# component's alone (ui_list.c), then every page the menu builds put in front
+# and walked down and up, the marks shown exactly while rows are out of view
+# that way; a page of a new kind without them fails
+ico_settings_test(settings_marks_test test/settings_marks_test.c)
 # settings_invert_test: Controls > Invert camera left/right and up/down
 # ([input] camera_invert_x, camera_invert_y): the rows (after Stick fix, a
 # phone too, notes, Left/Right, the save, no mouse row, an old mouse_invert_y),
@@ -333,6 +340,11 @@ ico_settings_test(settings_backup_test test/settings_backup_test.c)
 # settings_desktop_test: Extras > Add to the applications menu
 # (settings_desktop.c) over a fake handler: the row, its press and popups
 ico_settings_test(settings_desktop_test test/settings_desktop_test.c)
+# settings_dumps_test: the bug-report dumps folder by its full path
+# (settings_dumps.c): the row's note, its popup and the notice after F12, a
+# path of 120 characters inside its box in every language, ChromeOS's sentence
+# only when the host says the folder is hidden
+ico_settings_test(settings_dumps_test test/settings_dumps_test.c)
 # settings_discs_test: the rows each disc's Options has, from the title and
 # the pause menu (docs/port/GAME_FEATURES.md, Options on each disc): the
 # European run and the six others (the three above and the 2001 discs below)
@@ -374,6 +386,9 @@ if(ICO_RUN_TESTS)
                  COMMAND settings_extras_test "${CMAKE_CURRENT_BINARY_DIR}" ${_slug})
         add_test(NAME settings_states_${_slug}
                  COMMAND settings_states_test "${CMAKE_CURRENT_BINARY_DIR}" ${_slug})
+        # the marks on the disc's pages
+        add_test(NAME settings_marks_${_slug}
+                 COMMAND settings_marks_test "${CMAKE_CURRENT_BINARY_DIR}" ${_slug})
         # the three translations on the disc (its Language row, the key, the
         # subtitles' words)
         add_test(NAME subtitles_ru_${_slug}
@@ -398,6 +413,7 @@ if(ICO_RUN_TESTS)
                          settings_step settings_step_jpn settings_step_kor settings_step_cn
                          settings_backup settings_backup_jpn settings_backup_kor settings_backup_cn
                          settings_desktop settings_desktop_jpn settings_desktop_kor settings_desktop_cn
+                         settings_dumps settings_dumps_jpn settings_dumps_kor settings_dumps_cn
                          settings_kb2 settings_kb2_jpn settings_kb2_kor settings_kb2_cn
                          settings_invert settings_invert_jpn settings_invert_kor settings_invert_cn
                          settings_light settings_light_jpn settings_light_kor settings_light_cn
@@ -413,6 +429,8 @@ if(ICO_RUN_TESTS)
                          settings_difficulty settings_difficulty_jpn settings_difficulty_kor
                          settings_difficulty_cn settings_difficulty_ntsc settings_difficulty_aug6
                          settings_difficulty_jun26 settings_pads
+                         settings_marks settings_marks_jpn settings_marks_kor settings_marks_cn
+                         settings_marks_ntsc settings_marks_aug6 settings_marks_jun26
                          PROPERTIES RESOURCE_LOCK settings_toml)
 endif()
 

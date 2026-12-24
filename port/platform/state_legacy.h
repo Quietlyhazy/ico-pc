@@ -10,8 +10,11 @@
  * versions save format 3 records, which name their words themselves, but
  * compare their code under the code hash rules of their day: a table of
  * such a version ("record 3" in its manifest) holds its functions' code
- * hashes under those rules and today's (IcoXbNow.xlate), and its symbol
- * file (for the package gate, tools/state_legacy_table.py gate) alone.  Per
+ * hashes under those rules and today's (IcoXbNow.xlate), and the newest
+ * release's keeps its symbol file (for the package gate,
+ * tools/state_legacy_table.py gate, and the load's namesake rule,
+ * state_xbuild.h ICO_XB_NAMESAKE_RULE), an earlier release's the part of
+ * it the namesake rule reads (namesakes.gzip).  Per
  * version, under port/state_legacy/<name>/ (tools/state_legacy_table.py
  * builds them from the released APK; Android packages them as assets):
  *
@@ -51,8 +54,23 @@
  *                 version's: "record 3", "hash_verify_rules 2", its
  *                 syms.gzip and hashes.z, no sections or texts (a symbol
  *                 file over the repository's cap for one file is kept as
- *                 syms.gzip and syms.gzip.1: the tools read both, the
- *                 loader neither)
+ *                 syms.gzip and syms.gzip.1: the tools and the loader
+ *                 read both, ico_legacy_load into IcoLegacyTable.syms,
+ *                 which the namesake rule places with ico_legacy_symtab)
+ *   namesakes.gzip  an earlier release's format 3 table, which keeps no
+ *                 syms.gzip: the lines of its symbol file the namesake rule
+ *                 reads, gzip (tools/state_legacy_table.py namesakes_text):
+ *                 its sections, its ico_diag_init (the anchor), and every
+ *                 symbol at an address where a symbol of a name the file
+ *                 holds more than once lies, in the file's order.  Placed
+ *                 by ico_legacy_symtab as the whole file is, it gives every
+ *                 such name's functions with the starts, numbers and count
+ *                 the whole file gives (the tool proves it when it writes
+ *                 the file), about 5 KB a release.  Without it an earlier
+ *                 release's state that holds the start of a changed
+ *                 function of a repeated name took its checkpoint (v0.12.7's
+ *                 group_select, held by every state in the game's data,
+ *                 for every state of v0.11.9 to v0.12.5)
  *
  * and index.txt: one line per table, "platform kind name commit".
  */
@@ -63,6 +81,9 @@
 #include <stdint.h>
 
 #define ICO_LEGACY_SYMS "syms.gzip"
+/* an earlier release's format 3 table (one without syms.gzip): its symbol
+   file's lines that the namesake rule reads (the file list above) */
+#define ICO_LEGACY_NAMESAKES "namesakes.gzip"
 #define ICO_LEGACY_TEXT_INDEX 2       /* the manifest's text_index */
 #define ICO_LEGACY_LSTART 0x80000000u /* a texts.idx length's top bit */
 
@@ -77,8 +98,12 @@ typedef struct IcoLegacyTable {
     char name[64];
     char commit[96];
     int rc;     /* a release candidate's table */
-    char *syms; /* the symbol file's text with the section lines after it */
+    char *syms; /* the symbol file's text with the section lines after it (a format 3
+                   table's: its syms.gzip alone, else its namesakes.gzip, NULL when it
+                   keeps neither) */
     size_t syms_n;
+    int namesakes_only; /* syms is a format 3 table's namesakes.gzip: the lines of the
+                           functions of a repeated name alone */
     /* the version's .rodata from the image start: [ro_lo, ro_hi), its text
        runs' bytes in place, zeros elsewhere */
     uint8_t *ro;
@@ -143,5 +168,40 @@ int ico_legacy_run(const IcoLegacyTable *t, uint64_t off, uint64_t *lo, uint64_t
 #define ICO_LEGACY_STRINGS_MAX 8
 int ico_legacy_strings(IcoLegacyRead rd, void *user, const char *name, uint64_t *lo, uint64_t *hi,
                        int max, char *why, size_t why_n);
+
+/* The version's compiler-private read-only objects (the input sections
+   .rodata..L* of its link map that hold no symbol: switch tables
+   .Lswitch.table.<function>, relative lookup tables .Lreltable.<function>,
+   constant initialisers .L__const.<function>.<var>), as its locals.z
+   records them (tables built with --map from v0.12.7's rule on): one text
+   line each, raw deflate, "<offset> <size> <XXH3-64 of its bytes>
+   <ordinal> <file>:<name>" (the numbers hexadecimal but the ordinal; the
+   offset from the image start; the ordinal among the objects of its key
+   in address order, as the next build's symbol file counts them), in
+   address order and apart.  A load finds a window word inside one by the
+   object alone (state_xbuild.h ICO_XB_LOCAL_RULE). */
+typedef struct IcoLegacyLocal {
+    uint64_t off, size;
+    uint64_t hash;
+    uint32_t ordinal;
+    const char *key; /* in IcoLegacyLocals.str */
+} IcoLegacyLocal;
+
+typedef struct IcoLegacyLocals {
+    IcoLegacyLocal *row;
+    size_t n;
+    char *str, *str2; /* the keys of locals.z's rows, of jumps.z's */
+} IcoLegacyLocals;
+
+/* the table's objects into out: their count, 0 (out empty) when its
+   manifest lists no locals.z, -1 with why when it cannot be read or a line
+   is damaged or out of order.  A table recorded before the jump-table rule
+   (state_xbuild.h ICO_XB_JUMP_RULE) may list jumps.z beside it, of the same
+   lines: its functions' jump tables (.rodata.<function> input sections that
+   hold no symbol), merged into out in address order.
+   ico_legacy_locals_free releases them. */
+long ico_legacy_locals(IcoLegacyRead rd, void *user, const char *name, IcoLegacyLocals *out,
+                       char *why, size_t why_n);
+void ico_legacy_locals_free(IcoLegacyLocals *l);
 
 #endif /* ICO_PLATFORM_STATE_LEGACY_H */

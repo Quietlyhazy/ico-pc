@@ -1039,6 +1039,21 @@ void rd_set_selftest_fn(void (*fn)(const char *name));
  * to run, NULL: unnamed); fn may present (rd_present_blank) and take the
  * window's events.  NULL (the default): none.  Kept until cleared. */
 void rd_set_start_pulse_fn(void (*fn)(const char *next));
+
+/* The start-up checks' progress (rd_start_checks.c), to fn on the thread
+ * that runs them: RD_CHECK_PROGRESS_BEGIN and RD_CHECK_PROGRESS_END at each
+ * check's begin and end (every round's, nested ones and a SCENE-size
+ * rerun's included), RD_CHECK_PROGRESS_PICTURE at each picture begun while
+ * a check is open (rd__wait_frame); name the check's (the table's name,
+ * the innermost open one's for a picture).  The window passes the switch's
+ * watch (diag_host.h ico_diag_switch_check): a long run of checks on a
+ * slow device is progress, a check that draws nothing for the watch's
+ * limit is not.  Unlike the start pulse it also runs inside a check.  fn
+ * makes no RHI or renderer call.  NULL (the default): none.  Kept until
+ * cleared, across a renderer made again. */
+enum { RD_CHECK_PROGRESS_BEGIN = 0, RD_CHECK_PROGRESS_END = 1, RD_CHECK_PROGRESS_PICTURE = 2 };
+
+void rd_set_check_progress_fn(void (*fn)(int what, const char *name));
 /* The start-up checks' count for the start-up screen's checks segment:
  * *begun the checks begun since the renderer was made (every round's,
  * rd_start_checks.h rd__checks_begun), *all the fixed order's length
@@ -1862,6 +1877,16 @@ void rd_set_target(RdTarget color, RdTarget depth, uint32_t gsW, uint32_t gsH, i
 /* gsb_UpdateGSSystem's clears / gif_Sprite full-screen clears at the frame
  * head: clear colour and optionally depth+stencil of a target. */
 void rd_clear_target(RdTarget t, const uint8_t rgba[4], int clearDepth, uint32_t z);
+/* The light sources with the glow off (rd_glow_source.c; staticBlur.c is the
+ * caller): begin before the commands that open list 7 for them (SCENE with
+ * its depth), ready after them (the draws that follow are light sources),
+ * close when the list holds the frame's, before anything else draws in it
+ * (without a surface the opening commands are taken back), end where the
+ * glow's light would be added: true when the list holds one. */
+void rd_glow_source_begin(void);
+void rd_glow_source_ready(void);
+void rd_glow_source_close(void);
+bool rd_glow_source_end(void);
 /* Use a target as a texture (puddle/pool reflection, motion blur history
  * reading DISPLAY as RGB24, fog/DoF reading SCENE depth). */
 RdTex rd_target_texture(RdTarget t, RdTexView view);

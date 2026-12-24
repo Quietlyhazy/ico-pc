@@ -13,7 +13,11 @@
  * game's crash report does, and the overflow must reach it with room to
  * run (fiber.h ICO_FIBER_GUARD_BAND, issue 247): a child that ends with
  * 0xC0000005 instead ended past every handler, the silent end; and a
- * fiber may use its stack down to the band.
+ * fiber may use its stack down to the band.  Issue 251: a fiber that reads
+ * another (suspended) fiber's guard page is named by the handler's rule and
+ * goes on (the bare case, no handler, prints the end code v0.12.6 had), and
+ * an exception of a code no handler knows, raised on a fiber with no frame
+ * to take it, reaches the last vectored handler's rule.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -525,6 +529,471 @@ static int foreign_cases(void)
     return bad;
 }
 
+/* --- another fiber's guard page, an unhandled code (issue 251) --------------------- */
+
+#define CROSS_RAN_ON 0x56 /* the touch was named and the reading fiber went on */
+#define SEEN_LAST 0x57    /* the last vectored handler judged the exception unhandled */
+
+static uintptr_t cross_lo; /* the suspended fiber's stack bottom */
+static int cross_slot = -1;
+static volatile int cross_named = -2; /* the slot the handler named */
+static volatile int cross_read_done;
+
+static void cross_owner(void *arg)
+{
+    void *lo;
+    void *hi;
+
+    (void)arg;
+    if (ico_fiber_current_stack(&lo, &hi) == 0) {
+        cross_lo = (uintptr_t)lo;
+    }
+    ico_fiber_yield(); /* suspended, its guard page armed */
+}
+
+/* reads the suspended fiber's guard page (the toucher is not its owner) */
+static void cross_reader(void *arg)
+{
+    (void)arg;
+    (void)*(volatile const char *)(cross_lo + ICO_FIBER_GUARD_BAND);
+    cross_read_done = 1;
+}
+
+/* diag_host.c's vectored handler at another fiber's guard page: named,
+   then the access goes on */
+static LONG CALLBACK cross_veh(EXCEPTION_POINTERS *ep)
+{
+    const EXCEPTION_RECORD *r = ep->ExceptionRecord;
+
+    if (r->ExceptionCode == EXCEPTION_GUARD_PAGE && r->NumberParameters >= 2 &&
+        !ico_fiber_guard_hit((uintptr_t)r->ExceptionInformation[1])) {
+        const int slot = ico_fiber_guard_slot((uintptr_t)r->ExceptionInformation[1]);
+
+        if (slot >= 0) {
+            cross_named = slot;
+            return EXCEPTION_CONTINUE_EXECUTION;
+        }
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+/* diag_host.c's last vectored handler: any code no frame on the fiber
+   handles */
+static LONG CALLBACK last_veh(EXCEPTION_POINTERS *ep)
+{
+    if (ico_fiber_current() != NULL && ico_fiber_fault_unhandled(ep->ContextRecord)) {
+        TerminateProcess(GetCurrentProcess(), SEEN_LAST);
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+static void raise_unhandled(void *arg)
+{
+    (void)arg;
+    RaiseException(0xE0000251u, 0, 0, NULL);
+}
+
+/* --- a fresh fiber's top frame stays in its own slot (issue 251, round 2) --- */
+
+#define TOP_OK 0x59    /* every top-of-stack access done, no guard page touched */
+#define TOP_GUARD 0x58 /* a guard page was touched */
+
+static LONG CALLBACK top_veh(EXCEPTION_POINTERS *ep)
+{
+    if (ep->ExceptionRecord->ExceptionCode == EXCEPTION_GUARD_PAGE) {
+        TerminateProcess(GetCurrentProcess(), TOP_GUARD);
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+/* a callee of four register arguments, which may spill them into its
+   caller's home space */
+__attribute__((noinline)) static uintptr_t top_four(uintptr_t a, uintptr_t b, uintptr_t c,
+                                                    uintptr_t d)
+{
+    volatile uintptr_t spill[4] = {a, b, c, d};
+    return spill[0] + spill[1] + spill[2] + spill[3];
+}
+
+static volatile uintptr_t top_sink;
+
+/* on a fresh fiber, from its first frame: a stack capture (the system's
+   own walker, to the TEB's StackBase), a four-argument call, a copy of
+   every byte from the stack pointer to the stack's top, and the walk the
+   guard-page note makes */
+static void top_fiber(void *arg)
+{
+    void *frames[62];
+    unsigned char copy[512];
+    void *lo;
+    void *hi;
+    uintptr_t sp = (uintptr_t)&frames[0];
+    uintptr_t p;
+    CONTEXT c;
+    uintptr_t pcs[16];
+
+    (void)arg;
+    top_sink = RtlCaptureStackBackTrace(0, 62, frames, NULL);
+    top_sink += top_four(1, 2, 3, 4);
+    if (ico_fiber_current_stack(&lo, &hi) == 0) {
+        for (p = sp & ~(uintptr_t)15; p < (uintptr_t)hi; p += sizeof copy) {
+            const size_t n =
+                (uintptr_t)hi - p < sizeof copy ? (size_t)((uintptr_t)hi - p) : sizeof copy;
+            memcpy(copy, (const void *)p, n);
+            top_sink += copy[0];
+        }
+    }
+    RtlCaptureContext(&c);
+    top_sink += (uintptr_t)ico_fiber_walk(&c, pcs, 16);
+}
+
+/* the top case: a fiber's top frame next to a live slot above it */
+static int top_child(void)
+{
+    IcoFiber *f;
+    IcoFiber *above;
+
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+    AddVectoredExceptionHandler(1, top_veh);
+    f = ico_fiber_create(top_fiber, NULL, ICO_FIBER_STACK_SIZE);
+    above = ico_fiber_create(cross_owner, NULL, ICO_FIBER_STACK_SIZE);
+    if (f == NULL || above == NULL) {
+        return 2;
+    }
+    if (ico_fiber_resume(f) != 0 || !ico_fiber_finished(f)) {
+        return 3;
+    }
+    return TOP_OK;
+}
+
+/* --- a thread that makes another's stack keeps its own stack limit (issue 251) ---
+ *
+ * v0.12.6 on Windows: setting a new slot's guard page moved the CALLING
+ * thread's TEB StackLimit to the page above it, in the other slot.  An
+ * MSVC-built function with over a page of locals (msvcrt's, D3D12.dll's)
+ * probes from StackLimit down to its frame (__chkstk), so its first touch
+ * was the other slot's guard page.  teb_probe makes that probe as
+ * __chkstk does, for a 16 KB frame. */
+
+#define TEB_OK 0x5B    /* every limit in its own stack, no guard page touched */
+#define TEB_GUARD 0x5A /* the probe touched a guard page */
+#define TEB_WRONG 0x5C /* a StackLimit outside its stack, or a word moved */
+
+static volatile uintptr_t *teb_at(size_t off)
+{
+    unsigned char *teb;
+
+    __asm__ volatile("movq %%gs:0x30, %0" : "=r"(teb));
+    return (volatile uintptr_t *)(teb + off);
+}
+
+static int teb_bad;
+
+/* StackLimit within [DeallocationStack, StackBase], and (want != 0) the
+   value the thread had before */
+static void teb_check(const char *where, uintptr_t want)
+{
+    const uintptr_t base = *teb_at(0x08);
+    const uintptr_t limit = *teb_at(0x10);
+    const uintptr_t dealloc = *teb_at(0x1478);
+
+    if (limit < dealloc || limit > base || (want != 0 && limit != want)) {
+        printf("teb: %s: StackLimit 0x%llx, StackBase 0x%llx, DeallocationStack 0x%llx%s\n", where,
+               (unsigned long long)limit, (unsigned long long)base, (unsigned long long)dealloc,
+               want != 0 && limit != want ? " (moved)" : "");
+        teb_bad = 1;
+    }
+}
+
+static LONG CALLBACK teb_veh(EXCEPTION_POINTERS *ep)
+{
+    if (ep->ExceptionRecord->ExceptionCode == EXCEPTION_GUARD_PAGE) {
+        TerminateProcess(GetCurrentProcess(), TEB_GUARD);
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+static volatile uintptr_t teb_sink;
+
+/* __chkstk for a 16 KB frame: every page from StackLimit down to the
+   frame's bottom read, when that bottom is under StackLimit */
+__attribute__((noinline)) static void teb_probe(void)
+{
+    volatile char here = 0;
+    const uintptr_t bottom = ((uintptr_t)&here - 16 * 1024) & ~(uintptr_t)4095;
+    uintptr_t p = *teb_at(0x10);
+
+    while (p > bottom) {
+        p -= 4096;
+        teb_sink += *(volatile const char *)p;
+    }
+    teb_sink += here;
+}
+
+static void teb_leaf(void *arg)
+{
+    (void)arg;
+    teb_check("a new fiber's first frame", 0);
+    teb_probe();
+}
+
+/* a game thread that makes a thread in a higher slot (Main making #42),
+   twice in the same slot (the second a reused slot), then probes */
+static void teb_maker(void *arg)
+{
+    const uintptr_t mine = *teb_at(0x10);
+    int k;
+
+    (void)arg;
+    for (k = 0; k < 2; k++) {
+        IcoFiber *child = ico_fiber_create_in_slot(40, teb_leaf, NULL);
+
+        if (child == NULL) {
+            teb_bad = 1;
+            return;
+        }
+        teb_check(k == 0 ? "the maker after a new slot's guard page"
+                         : "the maker after a reused slot's guard page",
+                  mine);
+        teb_probe();
+        ico_fiber_yield(); /* the host runs the child and gives it back */
+    }
+}
+
+static int teb_child(void)
+{
+    IcoFiber *maker;
+    uintptr_t host_limit;
+    int k;
+
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+    AddVectoredExceptionHandler(1, teb_veh);
+    host_limit = *teb_at(0x10);
+    maker = ico_fiber_create_in_slot(10, teb_maker, NULL);
+    if (maker == NULL) {
+        return 2;
+    }
+    teb_check("the host after a new slot's guard page", host_limit);
+    for (k = 0; k < 2; k++) {
+        IcoFiber *child;
+
+        if (ico_fiber_resume(maker) != 0) {
+            return 3;
+        }
+        child = ico_fiber_in_slot(40);
+        if (child == NULL || ico_fiber_resume(child) != 0 || !ico_fiber_finished(child)) {
+            return 4;
+        }
+        ico_fiber_destroy(child);
+    }
+    printf("teb: guard pages set %lu time(s) moved the caller's stack words and were put back\n",
+           ico_fiber_guard_limit_put_back());
+    return teb_bad ? TEB_WRONG : TEB_OK;
+}
+
+static int teb_case(void)
+{
+    DWORD code = run_child("teb");
+
+    if (code == TEB_OK) {
+        printf("a fiber that makes another's stack keeps its own stack limit; a 16 KB frame's "
+               "probe touches no guard page\n");
+        return 0;
+    }
+    printf("FAIL: a fiber that makes another's stack: %s (exit 0x%08lx)\n",
+           code == TEB_GUARD   ? "a 16 KB frame's probe touched a guard page"
+           : code == TEB_WRONG ? "a stack limit outside its own stack"
+                               : "the case failed",
+           (unsigned long)code);
+    return 1;
+}
+
+/* --- the maker of a thread that has ended (issue 259) ---
+ *
+ * v0.12.6 on Windows 10: Main's StackLimit, left at thread #43's guard
+ * page + 0x1000 since Main made #43, still named that slot after #43 had
+ * ended and its slot's pages were given back.  msvcrt's __chkstk then
+ * read the page under the limit, which was no memory at all any more: an
+ * access violation reading the pool's slot 43 + 0x6000, the address of
+ * the ended thread's guard page.  `gone` holds the maker's limit and its
+ * probe after the thread it made has ended.  `gone-bare` sets the guard
+ * page once more as v0.12.6 did (VirtualProtect with no put-back) and is
+ * an observation of what the system then does, not a verdict. */
+
+#define GONE_AV 0x5D      /* the probe read the ended slot's guard page address */
+#define GONE_UNMOVED 0x5E /* gone-bare: the system left the limit where it was */
+
+static uintptr_t gone_page; /* the made slot's guard page */
+static int gone_bare;
+
+static LONG CALLBACK gone_veh(EXCEPTION_POINTERS *ep)
+{
+    const EXCEPTION_RECORD *r = ep->ExceptionRecord;
+
+    if (r->ExceptionCode == EXCEPTION_GUARD_PAGE) {
+        TerminateProcess(GetCurrentProcess(), TEB_GUARD);
+    }
+    if (r->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && r->NumberParameters >= 2 &&
+        r->ExceptionInformation[0] == 0 && r->ExceptionInformation[1] == gone_page) {
+        TerminateProcess(GetCurrentProcess(), GONE_AV);
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+/* a game thread that makes a thread in a higher slot and probes after
+   that thread's end (Main after #43's).  Nothing is printed from here in
+   gone-bare: printf's own frame would be probed from the moved limit. */
+static void gone_maker(void *arg)
+{
+    const uintptr_t mine = *teb_at(0x10);
+    uintptr_t lo = 0;
+    uintptr_t hi = 0;
+
+    (void)arg;
+    if (ico_fiber_create_in_slot(40, teb_leaf, NULL) == NULL ||
+        ico_fiber_slot_stack(40, &lo, &hi) != 0) {
+        teb_bad = 1;
+        return;
+    }
+    gone_page = lo + ICO_FIBER_GUARD_BAND;
+    if (gone_bare) {
+        DWORD old;
+
+        (void)VirtualProtect((void *)gone_page, 4096, PAGE_READWRITE, &old);
+        (void)VirtualProtect((void *)gone_page, 4096, PAGE_READWRITE | PAGE_GUARD, &old);
+        if (*teb_at(0x10) != gone_page + 4096) {
+            TerminateProcess(GetCurrentProcess(), GONE_UNMOVED);
+        }
+    }
+    ico_fiber_yield(); /* the host runs the made thread to its end and frees its slot */
+    if (!gone_bare) {
+        teb_check("the maker after the thread it made has ended", mine);
+    }
+    teb_probe();
+}
+
+static int gone_child(int bare)
+{
+    IcoFiber *maker;
+    IcoFiber *child;
+
+    gone_bare = bare;
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+    AddVectoredExceptionHandler(1, gone_veh);
+    maker = ico_fiber_create_in_slot(10, gone_maker, NULL);
+    if (maker == NULL || ico_fiber_resume(maker) != 0) {
+        return 2;
+    }
+    child = ico_fiber_in_slot(40);
+    if (child == NULL || ico_fiber_resume(child) != 0 || !ico_fiber_finished(child)) {
+        return 4;
+    }
+    ico_fiber_destroy(child);
+    if (ico_fiber_resume(maker) != 0 || !ico_fiber_finished(maker)) {
+        return 3;
+    }
+    ico_fiber_destroy(maker);
+    return teb_bad ? TEB_WRONG : TEB_OK;
+}
+
+static int gone_case(void)
+{
+    DWORD code = run_child("gone-bare");
+
+    printf("the maker of an ended thread with its stack limit left moved, as v0.12.6 left it: "
+           "its 16 KB frame's probe ended 0x%08lx%s\n",
+           (unsigned long)code,
+           code == GONE_AV        ? " (issue 259's end: an access violation reading the ended "
+                                    "slot's guard page address)"
+           : code == TEB_GUARD    ? " (a guard page)"
+           : code == GONE_UNMOVED ? " (this system did not move the limit)"
+           : code == TEB_OK       ? " (nothing touched)"
+                                  : "");
+    code = run_child("gone");
+    if (code == TEB_OK) {
+        printf("the maker of an ended thread keeps its own stack limit; a 16 KB frame's probe "
+               "reads nothing of the ended slot\n");
+        return 0;
+    }
+    printf("FAIL: the maker of an ended thread: %s (exit 0x%08lx)\n",
+           code == GONE_AV     ? "a 16 KB frame's probe read the ended slot's guard page address"
+           : code == TEB_GUARD ? "a 16 KB frame's probe touched a guard page"
+           : code == TEB_WRONG ? "a stack limit outside its own stack"
+                               : "the case failed",
+           (unsigned long)code);
+    return 1;
+}
+
+/* cross-bare: the touch with no handler of ours (what v0.12.6 did: the
+   run's end code); cross: the handler's rule; last: an exception of a code
+   no handler knows on a fiber */
+static int cross_child(const char *mode)
+{
+    IcoFiber *owner;
+    IcoFiber *reader;
+
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+    if (strcmp(mode, "last") == 0) {
+        AddVectoredExceptionHandler(0, last_veh);
+        reader = ico_fiber_create(raise_unhandled, NULL, ICO_FIBER_STACK_SIZE);
+        if (reader == NULL) {
+            return 2;
+        }
+        ico_fiber_resume(reader);
+        return 0;
+    }
+    if (strcmp(mode, "cross") == 0) {
+        AddVectoredExceptionHandler(1, cross_veh);
+    }
+    owner = ico_fiber_create(cross_owner, NULL, ICO_FIBER_STACK_SIZE);
+    reader = ico_fiber_create(cross_reader, NULL, ICO_FIBER_STACK_SIZE);
+    if (owner == NULL || reader == NULL || ico_fiber_resume(owner) != 0 || cross_lo == 0) {
+        return 2;
+    }
+    cross_slot = ico_fiber_slot(owner);
+    ico_fiber_resume(reader);
+    return cross_read_done && cross_named == cross_slot ? CROSS_RAN_ON : 0;
+}
+
+static int cross_cases(void)
+{
+    DWORD code = run_child("cross-bare");
+    int bad = 0;
+
+    /* an observation, not a verdict: how v0.12.6 ended at such a touch */
+    printf("another fiber's guard page read from a fiber, no handler: exit 0x%08lx%s\n",
+           (unsigned long)code,
+           code == 0x80000001u ? " (STATUS_GUARD_PAGE_VIOLATION: issue 251's end code)" : "");
+    code = run_child("cross");
+    if (code == CROSS_RAN_ON) {
+        printf("another fiber's guard page read from a fiber: named, the reader went on\n");
+    } else {
+        printf("FAIL: another fiber's guard page read from a fiber ended the child (exit "
+               "0x%08lx)\n",
+               (unsigned long)code);
+        bad = 1;
+    }
+    code = run_child("top");
+    if (code == TOP_OK) {
+        printf("a fresh fiber's top frame (a stack capture, a four-argument call, a copy to the "
+               "top, the note's walk): no guard page touched\n");
+    } else {
+        printf("FAIL: a fresh fiber's top frame touched a guard page or failed (exit 0x%08lx)\n",
+               (unsigned long)code);
+        bad = 1;
+    }
+    code = run_child("last");
+    if (code == SEEN_LAST) {
+        printf("an exception no frame on a fiber handles: judged by the last vectored handler\n");
+    } else {
+        printf("FAIL: an exception no frame on a fiber handles was not judged unhandled (exit "
+               "0x%08lx)\n",
+               (unsigned long)code);
+        bad = 1;
+    }
+    return bad;
+}
+
 /* A fiber uses its stack down to the band without a fault: frames of 1 KB
    until the next would reach the guard page's top */
 static int band_depth_ok;
@@ -567,6 +1036,9 @@ static int guard_test(void)
     bad = guard_case(0);
     bad += guard_case(1);
     bad += foreign_cases();
+    bad += cross_cases();
+    bad += teb_case();
+    bad += gone_case();
     return bad != 0;
 }
 #endif
@@ -580,6 +1052,18 @@ int main(int argc, char **argv)
     if (argc > 2 && strcmp(argv[1], "guard-child") == 0) {
         if (strcmp(argv[2], "host") == 0 || strcmp(argv[2], "pool") == 0) {
             return guard_child(strcmp(argv[2], "host") == 0);
+        }
+        if (strcmp(argv[2], "top") == 0) {
+            return top_child();
+        }
+        if (strcmp(argv[2], "teb") == 0) {
+            return teb_child();
+        }
+        if (strncmp(argv[2], "gone", 4) == 0) {
+            return gone_child(strcmp(argv[2], "gone-bare") == 0);
+        }
+        if (strncmp(argv[2], "cross", 5) == 0 || strcmp(argv[2], "last") == 0) {
+            return cross_child(argv[2]);
         }
         return foreign_child(argv[2]);
     }

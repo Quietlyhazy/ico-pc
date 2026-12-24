@@ -448,6 +448,16 @@ typedef struct IcoXbNow {
        carry.z: IcoLegacyTable.carry), or NULL: for a page word whose
        producers make two pages here (a record without ICO_XB_CARRIED) */
     const IcoLegacyTable *carry_lt;
+    /* the saving version's own functions, for a changed one of a repeated
+       name whose start alone the state holds (ICO_XB_NAMESAKE_RULE): its
+       legacy table's symbol table placed at its image (old_image_lo) and
+       that table's hashes (n_old_hash triples as in xlate, the third under
+       the current rules), or NULL: such a function is then refused with
+       IcoXbVerdict.want_namesakes set, and the caller gives them and checks
+       again */
+    const IcoSymTab *old_tab;
+    const uint64_t *old_hash;
+    size_t n_old_hash;
     /* the fibers' saved bytes (NULL: not read; a check that needs them says
        so, IcoXbVerdict.want_fibers) */
     const IcoXbFiber *fibers;
@@ -475,6 +485,13 @@ typedef struct IcoXbNow {
     const uint64_t *old_str_lo;
     const uint64_t *old_str_hi;
     int n_old_str;
+    /* the saving build's compiler-private read-only objects (its legacy
+       table's locals.z, state_legacy.h ico_legacy_locals), in address order,
+       offsets from old_image_lo; none when its table records none or it has
+       no table.  A window word inside one is found by the object alone
+       (ICO_XB_LOCAL_RULE) */
+    const IcoLegacyLocal *old_local;
+    size_t n_old_local;
 } IcoXbNow;
 
 /* what blocks a state (the first blocker found) */
@@ -631,6 +648,16 @@ typedef struct IcoXbVerdict {
        and the state's bytes were not given (IcoXbNow.regions and .fibers):
        the caller reads them and checks again (state_held.h) */
     int want_regions;
+    /* a changed function of a repeated name whose start alone the state
+       holds was refused because the saving version's functions were not
+       given (IcoXbNow.old_tab): the caller reads its legacy table and checks
+       again (ICO_XB_NAMESAKE_RULE) */
+    int want_namesakes;
+    /* changed functions of a repeated name whose start alone the state
+       holds, told apart from their namesakes by those namesakes' unchanged
+       code (ICO_XB_NAMESAKE_RULE): their count and the first's name */
+    unsigned namesakes;
+    char namesake_txt[96];
     /* the first changed function that blocks it: where the state holds the
        word that names it ("" none, or the bytes were not read) */
     char held[256];
@@ -654,6 +681,9 @@ typedef struct IcoXbVerdict {
        (ICO_XB_LITERAL_RULE): the word lay at a literal's start inside the
        saving build's merged strings (IcoXbNow.old_str_lo) */
     unsigned literals;
+    /* window words found by the compiler-private object that held them in
+       the saving build (ICO_XB_LOCAL_RULE) */
+    unsigned locals;
 } IcoXbVerdict;
 
 /* A text window whose word lay at the start of a literal inside the saving
@@ -671,7 +701,112 @@ typedef struct IcoXbVerdict {
    load has it. */
 #define ICO_XB_LITERAL_RULE 1
 
+/* A window word that lay inside one of the saving build's compiler-private
+   read-only objects (a switch table, a relative lookup table, a constant
+   initialiser: lld's .rodata..L* input sections, which hold no symbol; the
+   version's legacy table records each, IcoXbNow.old_local) is found by that
+   object alone: the object of its key (its file and name) and ordinal here,
+   of its size and with its bytes (XXH3-64 in full), else the one object of
+   its key with its size and bytes; the word goes to the same offset in it.
+   The object is gone or changed, or two of its key hold its bytes: the
+   state is refused, and the window is not tried (it may have grown into a
+   neighbour that has nothing to do with the word, which is how v0.12.7's
+   padding before pac_MakePacket's switch table lost a v0.12.6 window).  A
+   later build's own records name such an object as data, by its ordinal
+   and contents, the same way (the save's compiler-private names).  The
+   package gate mirrors the rule (tools/state_legacy_table.py gate) and
+   names this define to know the load has it. */
+#define ICO_XB_LOCAL_RULE 1
+
+/* The object rule above also takes a function's jump tables: the input
+   section .rodata.<function> that holds no symbol (clang's switch jump
+   tables, byte or halfword offsets from the function's code; the symbol
+   file names it as relro's "r" lines name the .L objects, and its key is
+   "<file>:.rodata.<function>").  Their identity is the function's and their
+   bytes are its code's: a window word into one is found by the section of
+   its key and ordinal with its size and whole contents (XXH3-64), else
+   refused, whatever the window's bytes say.  The window may reach past the
+   section into neighbours whose bytes moved (v0.12.6's window 20 00 ad on
+   file_LoadFile's second table turned up again by chance in v0.12.7-rc4,
+   where comp_mark.c's kHead ended with a space and a relative table after
+   it began with 0xad); those bytes say nothing about the word, which reads
+   only its own table.  A version recorded before this rule keeps these
+   rows in jumps.z beside its locals.z (state_legacy.h ico_legacy_locals);
+   a later table's locals.z holds them.  The package gate mirrors the rule
+   (tools/state_legacy_table.py gate) and names this define to know the
+   load has it. */
+#define ICO_XB_JUMP_RULE 1
+
+/* A function pointer (a word at a function's start, XU_START) to a function
+   whose code changed is translated by the function's name: calling the new
+   code from its start is what the game would do with it in this build.  A
+   return address or any word inside it (XU_POSITION) is another matter: a
+   thread would resume in the middle of other instructions, so that still
+   refuses (state_held.h settles only the words no thread can take).  The
+   name must say which function it is.  A name held once in both builds
+   does.  For a repeated name (two statics of one name in two files) the
+   state's record gives the name and its ordinal (address order among the
+   namesakes), which no hash can confirm once the code changed; it is taken
+   when the saving version's functions (its legacy table: IcoXbNow.old_tab,
+   old_hash) hold as many of that name as this build, each with its row
+   there, the changed one's own code there unlike every namesake's there,
+   and every other one unchanged at its own ordinal, their code distinct
+   from each other and from the changed one here: the changed one is then
+   the one left.  Else refused as before (ICO_XB_CODE, "the function X changed").
+   The package gate mirrors the rule (tools/state_legacy_table.py gate: a
+   changed function of a repeated name whose address the code or data
+   takes, not told apart so, fails it unless code_changes.txt records it)
+   and names this define to know the load has it. */
+#define ICO_XB_NAMESAKE_RULE 1
+/* the namesakes the rule compares at most (more: refused); the gate's
+   NAMESAKE_MAX (tools/state_legacy_table.py) */
+#define ICO_XB_NAMESAKE_MAX 16
+
 #define ICO_XB_BLOCK_ABSENT UINT64_MAX
+
+/* The load's verdict on one function a state's record names (its name,
+   ordinal among its namesakes, start and code hash in the saving build),
+   as ico_xb_check judges every unit, and the package's own check of the
+   saving release's functions (state_carry_probe.c's legacy mode, run by
+   tools/state_carry_check.py legacy) through the same code. */
+enum {
+    ICO_XB_UNIT_SAME = 0, /* its code is the saving build's */
+    ICO_XB_UNIT_UNIQUE,   /* changed; its name is held once in both builds */
+    ICO_XB_UNIT_TOLD,     /* changed; a repeated name told apart (ICO_XB_NAMESAKE_RULE) */
+    ICO_XB_UNIT_MISSING,  /* no function of that name and ordinal here */
+    ICO_XB_UNIT_CHANGED,  /* changed and not named: a word at it is refused */
+    ICO_XB_UNIT_ASK       /* as CHANGED, the saving version's functions not given
+                             (IcoXbNow.old_tab): the caller gives them and asks again */
+};
+
+typedef struct IcoXbUnitIn {
+    uint64_t name_hash; /* ico_symtab_name_hash of name */
+    const char *name;
+    uint32_t ordinal;
+    uint64_t old_start; /* in the saving process */
+    uint64_t hash;      /* its code hash under `rules`, as the record holds it */
+    int rules;
+    int start;  /* a word at its start (a function pointer) is held: the namesake rule applies */
+    int unique; /* its name was unique in the saving build */
+    /* 1: compare through IcoXbNow.xlate (IcoXbVerdict.xlated), else by
+       hash under rules */
+    int xlated;
+} IcoXbUnitIn;
+
+/* ICO_XB_UNIT_*; *w (when not NULL) this build's function of that name and
+   ordinal, or NULL */
+int ico_xb_unit_verdict(const IcoXbNow *now, IcoSymTab *t, const IcoXbUnitIn *u,
+                        const IcoSymUnit **w);
+
+/* The load's object rule (ICO_XB_LOCAL_RULE, ICO_XB_JUMP_RULE): this
+   build's compiler-private object for the saving build's one of `key`,
+   ordinal, size and XXH3-64 `hash`: the one of its key and ordinal when it
+   is exact with that size and those bytes, else the one object of its key
+   that is; NULL when none or (*count > 1) more than one is.  im: this
+   build's image (ico_xb_image). */
+const IcoSymData *ico_xb_local_find(IcoSymTab *t, const IcoStateImage *im, const char *key,
+                                    uint32_t ordinal, uint64_t size, uint64_t hash,
+                                    unsigned *count);
 
 /* Checks a saved section against this build and, when nothing blocks it,
    builds the translation.  Returns out->kind. */

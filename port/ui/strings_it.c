@@ -139,6 +139,7 @@ const char *const
                 [UI_STR_PAD_MISC4] = "Tasto extra 4",
                 [UI_STR_PAD_MISC5] = "Tasto extra 5",
                 [UI_STR_PAD_MISC6] = "Tasto extra 6",
+                [UI_STR_PAD_TOUCHPAD] = "Touchpad",
                 [UI_STR_PAD_LSTICK_LEFT] = "Levetta S sinistra",
                 [UI_STR_PAD_LSTICK_RIGHT] = "Levetta S destra",
                 [UI_STR_PAD_LSTICK_UP] = "Levetta S su",
@@ -402,11 +403,12 @@ const char *const
                 [UI_STR_DUMP_MODELS_NOTE] =
                     "Per chi crea pacchetti: ogni parte di modello come file glTF in models/%s/dumps nella cartella utente.",
                 [UI_STR_OPT_REPORT_PICTURE] = "Immagine per una segnalazione",
-                [UI_STR_REPORT_PICTURE_NOTE] =
-                    "Salva l’immagine sullo schermo 3 secondi dopo, con il registro, come zip nella cartella dumps.",
+                [UI_STR_REPORT_PICTURE_NOTE] = "Tra 3 secondi salva l’immagine e il registro come zip in questa cartella:\n%s",
                 [UI_STR_REPORT_PICTURE_ARMED] = "Immagine tra 3 secondi",
-                [UI_STR_REPORT_PICTURE_ARMED_BODY] =
-                    "Esci ora dal menu.\nLo zip va nella cartella dumps.",
+                [UI_STR_REPORT_PICTURE_ARMED_BODY] = "Esci ora dal menu.\nLo zip va in questa cartella:\n%s",
+[UI_STR_REPORT_PICTURE_SAVED] = "Immagine salvata per una segnalazione",
+[UI_STR_REPORT_PICTURE_SAVED_BODY] = "I file sono in questa cartella:\n%s",
+[UI_STR_REPORT_PICTURE_HIDDEN] = "La cartella è nascosta. Nell’app File, Ctrl + . (punto) la mostra.",
 #if ICO_RC_TOOLS
                 [UI_STR_OPT_SHARE_REPORT] = "Condividi una segnalazione",
                 [UI_STR_SHARE_REPORT_NOTE] =
@@ -508,6 +510,23 @@ const char *const
                 [UI_STR_VAL_GRAPHICS_AUTOMATIC] = "Automatico",
                 [UI_STR_GRAPHICS_API_NOTE] =
                     "Applica cambia subito; senza Applica la scelta vale dal prossimo avvio.",
+                [UI_STR_VAL_GRAPHICS_SOFTWARE] = "processore",
+                [UI_STR_GRAPHICS_API_SOFT_NOTE] =
+                    "Il processore disegna ogni immagine: nessun chip grafico è in uso, il gioco è molto lento.",
+                [UI_STR_SOFT_TITLE] =
+                    "Il chip grafico non è in uso",
+                [UI_STR_SOFT_GENERIC] =
+                    "Il sistema disegna ogni immagine con il\nprocessore: nessun driver grafico è in uso, quindi\nil gioco sarà molto lento.",
+                [UI_STR_SOFT_NO_NODE] = "ChromeOS non dà il chip grafico a Linux.\n1. Scrivi chrome://flags#crostini-gpu-support nella\nbarra degli indirizzi di Chrome, scegli Enabled.\n2. Non premere Restart nella pagina: non applica\nla modifica e le app Linux possono restare senza\nfinestra.\n3. Spegni il Chromebook, riaccendilo e riavvia\nil gioco.",
+                [UI_STR_GRAPHICS_SOFT_WHY] = "Perché il gioco è lento?",
+                [UI_STR_GRAPHICS_SOFT_WHY_NOTE] = "Mostra di nuovo l'avviso dell'avvio: perché il chip grafico non è in uso e cosa fare.",
+                [UI_STR_SOFT_NO_GROUP] = "Il Linux di questo Chromebook ha il chip grafico,\nma il gioco non è riuscito a usarlo: sarà molto lento.\nNon ha trovato impostazioni che lo risolvano. Perché\nlo cerchi di nuovo, imposta Opzioni > Grafica >\nAPI grafica su Automatico, spegni il Chromebook,\nriaccendilo e riavvia il gioco. Potrebbe non bastare.\nInvia ico-pc.log dalla cartella logs a\ngithub.com/nathanialf/ico-pc/issues",
+    [UI_STR_SOFT_CHOSEN] =
+        "Il processore disegna ogni immagine, quindi il gioco\nè molto lento. Hai scelto tu l'API grafica. Con\nAutomatico il gioco cerca il chip grafico all'avvio e\navvisa se non può usarlo. Imposta Opzioni >\nGrafica > API grafica su Automatico, poi riavvia\nil gioco.",
+    [UI_STR_SOFT_NEXT] =
+        "Il processore disegna ogni immagine, quindi il gioco\nè molto lento. Il gioco sceglie come disegnare\nall'avvio: il prossimo potrebbe usare il chip grafico.\nRiavvia il gioco per provare.",
+    [UI_STR_SOFT_UNKNOWN] =
+                    "Linux raggiunge il chip grafico, ma il sistema\ndisegna con il processore, quindi il gioco sarà\nmolto lento. La causa qui non è nota: inviaci\nico-pc.log dalla cartella logs.",
                 [UI_STR_OPT_GRAPHICS_ADAPTER] = "Scheda grafica",
                 [UI_STR_GRAPHICS_ADAPTER_NOTE] =
                     "Quale scheda grafica disegna il gioco. Applica cambia subito; senza Applica la scelta vale dal prossimo avvio.",
@@ -979,6 +998,8 @@ const char *const
                 [UI_STR_START_BACK] = "Premi Indietro per interrompere",
                 [UI_STR_OPT_START_MUSIC] = ("Musica durante la preparazione del gioco"),
                 [UI_STR_START_MUSIC_NOTE] =
-                    ("Musica tenue mentre il gioco si prepara. Tocca l’altoparlante in alto a destra o premi un tasto o M per spegnerla o riaccenderla."),
+                    ("Musica mentre il gioco si prepara. Tocca l’altoparlante in alto a destra o premi un tasto o M per spegnerla o riaccenderla."),
+    [UI_STR_START_GUARD_TITLE] = "Il gioco usa un'altra grafica",
+    [UI_STR_START_GUARD_BODY] = "%s non si è avviato le ultime due volte,\nquindi questo avvio usa %s.\nPuoi cambiarlo nelle Opzioni.",
 };
 /* clang-format on */

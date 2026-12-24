@@ -129,6 +129,7 @@ const char *const ui_strings_ja[UI_STR_COUNT] = {
     [UI_STR_PAD_MISC4] = "追加ボタン4",
     [UI_STR_PAD_MISC5] = "追加ボタン5",
     [UI_STR_PAD_MISC6] = "追加ボタン6",
+    [UI_STR_PAD_TOUCHPAD] = "タッチパッド",
     [UI_STR_PAD_LSTICK_LEFT] = "左スティック左",
     [UI_STR_PAD_LSTICK_RIGHT] = "左スティック右",
     [UI_STR_PAD_LSTICK_UP] = "左スティック上",
@@ -388,11 +389,14 @@ const char *const ui_strings_ja[UI_STR_COUNT] = {
     [UI_STR_DUMP_MODELS_NOTE] =
         "パック制作者向け：モデルの各パーツをglTFファイルとして、ユーザーフォルダーのmodels/%s/dumpsに保存します。",
     [UI_STR_OPT_REPORT_PICTURE] = "バグレポート用の写真を保存",
-    [UI_STR_REPORT_PICTURE_NOTE] =
-        "押すとすぐ後に画面の写真とログをzipでdumpsフォルダーに保存します。先にメニューを出てください。",
+    [UI_STR_REPORT_PICTURE_NOTE] = "すぐ後に写真とログをzipで次のフォルダーに保存します。\n%s",
     [UI_STR_REPORT_PICTURE_ARMED] = "まもなく写真を保存します",
     [UI_STR_REPORT_PICTURE_ARMED_BODY] =
-        "メニューを出てください。\nzipファイルはdumpsフォルダーに保存されます。",
+        "メニューを出てください。\nzipファイルは次のフォルダーに保存されます。\n%s",
+    [UI_STR_REPORT_PICTURE_SAVED] = "バグレポートの写真を保存しました",
+    [UI_STR_REPORT_PICTURE_SAVED_BODY] = "ファイルは次のフォルダーにあります。\n%s",
+    [UI_STR_REPORT_PICTURE_HIDDEN] =
+        "隠しフォルダーです。ファイルアプリで Ctrl + . を押すと見えます。",
 #if ICO_RC_TOOLS
     [UI_STR_OPT_SHARE_REPORT] = "バグレポートをシェア",
     [UI_STR_SHARE_REPORT_NOTE] = "ログと写真のzipを、メールなどのアプリでシェアします。",
@@ -485,7 +489,7 @@ const char *const ui_strings_ja[UI_STR_COUNT] = {
     [UI_STR_VAL_SMOOTH] = "なめらか",
     [UI_STR_OPT_SHOW_FPS] = "フレームレート表示",
     [UI_STR_EFFECT_MOTION_BLUR_NOTE] =
-        "「オリジナル」はブラーをゲームのフレームごとに動かします。「なめらか」は表示するフレームごとに動かします。ブラーの長さは同じです。",
+        "「オリジナル」はブラーをゲームのフレームごとに動かします。「なめらか」は表示フレームごとに動かします。長さは同じです。",
     [UI_STR_OPT_EFFECT_CINEMATIC_BARS] = "上下の黒帯",
     [UI_STR_OPT_FULL_PIXEL] = "ドットバイドット",
     [UI_STR_SECTION_GRAPHICS] = "グラフィック",
@@ -493,6 +497,25 @@ const char *const ui_strings_ja[UI_STR_COUNT] = {
     [UI_STR_VAL_GRAPHICS_AUTOMATIC] = "自動",
     [UI_STR_GRAPHICS_API_NOTE] =
         "「適用」ですぐに切り替わります。適用しない場合は次回の起動から使われます。",
+    [UI_STR_VAL_GRAPHICS_SOFTWARE] = "プロセッサ",
+    [UI_STR_GRAPHICS_API_SOFT_NOTE] =
+        "プロセッサがすべての画面を描いています。グラフィックチップが使われていないため、とても遅くなります。",
+    [UI_STR_SOFT_TITLE] = "グラフィックチップが使われていません",
+    [UI_STR_SOFT_GENERIC] =
+        "システムがすべての画面をプロセッサで描いています。グラフィックドライバーが使われていないため、ゲームはとても遅くなります。",
+    [UI_STR_SOFT_NO_NODE] =
+        "ChromeOS が Linux にグラフィックチップを使わせません。\n1. chrome://flags#crostini-gpu-support を Enabled にします。\n2. ページのRestartボタンは押さないでください。Linuxアプリの画面が出ないことがあります。\n3. Chromebookの電源を切って入れ直し、ゲームを起動し直してください。",
+    [UI_STR_GRAPHICS_SOFT_WHY] = "ゲームが遅い理由",
+    [UI_STR_GRAPHICS_SOFT_WHY_NOTE] =
+        "起動時のお知らせをもう一度表示します。グラフィックチップが使われていない理由と対処法です。",
+    [UI_STR_SOFT_NO_GROUP] =
+        "ゲームは Linux のグラフィックチップを使えず、とても遅くなります。直せる設定は見つかりませんでした。もう一度試すには、オプション > グラフィック > グラフィックAPI を自動にし、Chromebookの電源を切って入れ直し、ゲームを起動し直してください。直らないこともあります。logs フォルダの ico-pc.log を github.com/nathanialf/ico-pc/issues に送ってください。",
+    [UI_STR_SOFT_CHOSEN] =
+        "プロセッサで描いているため、ゲームはとても遅いです。APIは手動で選ばれています。自動では起動時にグラフィックチップを試し、使えなければお知らせします。オプション > グラフィック > グラフィックAPI を自動にして、もう一度起動してください。",
+    [UI_STR_SOFT_NEXT] =
+        "プロセッサで描いているため、ゲームはとても遅くなっています。描く方法はゲームの起動時に選ばれるため、次の起動ではグラフィックチップを使えるかもしれません。試すには、ゲームをもう一度起動してください。",
+    [UI_STR_SOFT_UNKNOWN] =
+        "Linux からグラフィックチップは見えますが、プロセッサで描いているためゲームはとても遅くなります。原因は不明です。logs フォルダの ico-pc.log を送ってください。",
     [UI_STR_OPT_GRAPHICS_ADAPTER] = "グラフィックカード",
     [UI_STR_GRAPHICS_ADAPTER_NOTE] =
         "ゲームを描画するグラフィックカードです。「適用」ですぐに切り替わります。適用しない場合は次回の起動から使われます。",
@@ -748,7 +771,7 @@ const char *const ui_strings_ja[UI_STR_COUNT] = {
     [UI_STR_STATES_LOADED] = "スロット%dから読み込みました",
     [UI_STR_STATES_DELETED] = "スロット%dを空にしました",
     [UI_STR_STATES_NOTE] =
-        "ステートはこのディスクのものです。後のバージョンでも読み込める場合があります。左右でアクションを選びます。",
+        "ステートはこのディスク専用です。後のバージョンでも読み込める場合があります。左右でアクションを選びます。",
     [UI_STR_STATES_PAUSE_FIRST] = "ステートを保存するにはゲームを一時停止してください",
     [UI_STR_STATES_PAUSE_FIRST_LOAD] = "このステートを読み込むにはゲームを一時停止してください",
     [UI_STR_STATES_REFUSED_BUILD] = "別のバージョンのゲームで保存されています",
@@ -772,7 +795,7 @@ const char *const ui_strings_ja[UI_STR_COUNT] = {
         "バージョン%sで作られたため再開できず、チェックポイントもありません。",
     [UI_STR_OPT_EFFECT_GLOW_SMOOTH] = "フレーム間の光のにじみ",
     [UI_STR_EFFECT_GLOW_SMOOTH_NOTE] =
-        "「オリジナル」はゲーム本来のフレームの光のにじみをその間も使います。「なめらか」は表示するフレームごとに作り直し、負荷が増えます。",
+        "「オリジナル」はゲーム本来のフレームの光のにじみを間も使います。「なめらか」は表示フレームごとに作り直し、負荷が増えます。",
     [UI_STR_EFFECT_GLOW_SMOOTH_LOCKED] =
         "フレームレートが「オリジナル」より高く、光のにじみがオンのときだけ働きます。",
     [UI_STR_OPT_EFFECT_MOTION_BLUR_STRENGTH] = "モーションブラーの強さ",
@@ -822,14 +845,14 @@ const char *const ui_strings_ja[UI_STR_COUNT] = {
         "イコがつかまって揺らしたときに、鎖が揺れる速さです。1が最も遅く、10が最も速く、4がゲーム本来の値です。実績はそのままです。",
     [UI_STR_OPT_VAR_CHAIN_DAMPING] = "鎖の揺れのおさまり",
     [UI_STR_OPT_VAR_CHAIN_DAMPING_NOTE] =
-        "イコが鎖を揺らしていないときに、揺れがおさまる速さです。1が最も遅く、10が最も速く、4がゲーム本来の値です。実績はそのままです。",
+        "イコが鎖を揺らしていないとき、揺れがおさまる速さです。1が最も遅く10が最も速く、4が本来の値です。実績はそのままです。",
     [UI_STR_VAL_VAR_CHAIN_ORIGINAL] = "4（オリジナル）",
     [UI_STR_LANG_RU_BOBTTZ] = "Русский (bob-ttz)",
     [UI_STR_LANG_RU_COBRA838] = "Русский (cobra838)",
     [UI_STR_LANG_PT_BR] = "Português (Brasil) (ichagas7)",
     [UI_STR_OPT_FREE_MOVEMENT] = "フリー移動",
     [UI_STR_OPT_FREE_MOVEMENT_NOTE] =
-        "L2を押すとスティックでイコを自由に動かせます。左スティックで移動、右スティックで上下、L3で床に降ろします。実績が無効になります。",
+        "L2を押すとスティックでイコを自由に動かせます。左で移動、右で上下、L3で床に降ろします。実績が無効になります。",
     [UI_STR_REMAP_ASK_HINT] = "ヨルダにヒントを聞く",
     [UI_STR_DIFF] = "難易度",
     [UI_STR_DIFF_NOTE] =
@@ -883,8 +906,7 @@ const char *const ui_strings_ja[UI_STR_COUNT] = {
     [UI_STR_CAMERA_INVERT_NOTE] =
         "カメラの向きを反転します。コントローラー、タッチ、マウス、キーのどれでも同じです。メニューとフォトモードは変わりません。",
     [UI_STR_OPT_LIGHT_BAR] = "ライトバー",
-    [UI_STR_LIGHT_BAR_NOTE] =
-        "コントローラーのライトがゲームに合わせて変わります（ヨルダ、攻撃を受けたとき、セーブ、ゲームオーバー）。オフ：ゲームはライトを変えません。",
+    [UI_STR_LIGHT_BAR_NOTE] = "コントローラーのライトがゲームに合わせて変わります（ヨルダ、ダメージ、セーブ、ゲームオーバー）。オフ：ライトを変えません。",
     [UI_STR_OPT_TRIGGER_STAGES] = "トリガーの2段階",
     [UI_STR_TRIGGER_STAGES_NOTE] =
         "半押し：軽く引くとL2かR2になります。全押し：最後まで引くと別のボタンになり、操作の割り当てで割り当てるまで何もしません。",
@@ -945,5 +967,8 @@ const char *const ui_strings_ja[UI_STR_COUNT] = {
     [UI_STR_START_BACK] = "戻るボタンで中止します",
     [UI_STR_OPT_START_MUSIC] = ("起動中の音楽"),
     [UI_STR_START_MUSIC_NOTE] =
-        ("ゲームの起動中に音楽を小さく流します。右上のスピーカーをタップするか、ボタンかMキーを押すと、オン・オフを切り替えます。"),
+        ("ゲームの起動中に音楽を流します。右上のスピーカーをタップするか、ボタンかMキーを押すと、オン・オフを切り替えます。"),
+    [UI_STR_START_GUARD_TITLE] = "グラフィックを切り替えました",
+    [UI_STR_START_GUARD_BODY] =
+        "%sは最近の2回、起動しませんでした。\n今回は%sを使います。\nオプションで変更できます。",
 };

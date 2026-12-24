@@ -42,6 +42,25 @@
  *            words they always had and no list; a damaged version 3 window.
  *   sections a GNU ld map's output sections (a long name's numbers on the
  *            next line), the code range from them, the image they make.
+ *   local    a word inside a compiler-private switch table no symbol names
+ *            (ICO_XB_LOCAL_RULE): its window grown into the constant before
+ *            it is lost when the table moves by padding; the saving build's
+ *            objects (its legacy table's locals.z) find it by the object at
+ *            its key and ordinal, or by its bytes among its key's objects,
+ *            and refuse it changed, gone or twice (an object of no given size
+ *            at its ordinal is never taken).  A build that names such
+ *            objects saves the word by the object's ordinal and contents
+ *            though its name is held once, and finds it numbered otherwise.
+ *   namesake a function pointer to a changed static of a repeated name
+ *            (ICO_XB_NAMESAKE_RULE): refused without the saving version's
+ *            functions, loaded with them when its namesake is unchanged,
+ *            refused when both changed, when the changed one holds its
+ *            namesake's code, when this build holds one of the name, and
+ *            for a return address inside it; every refusal of the rule
+ *            a case of its own (test_namesake_cases): two old namesakes of
+ *            one code swapped and changed, two of three of one code, a
+ *            namesake added in front, the record's start not the table's,
+ *            a namesake's row or the changed one's own row missing.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -50,11 +69,14 @@
 
 #include "../../test/ico_check.h"
 #include "code_hash.h"
+#include "miniz.h"
 #include "state_legacy.h"
+#include "state_legacy_judge.h"
 #include "state_reloc.h"
 #include "state_frames.h"
 #include "state_syms.h"
 #include "state_xbuild.h"
+#include "xxh3.h"
 
 enum { LAY_ANDROID, LAY_LINUX, LAY_WINDOWS };
 
@@ -1245,12 +1267,12 @@ static void test_masked(void)
     want[1] = b.lo + b.o_relro + 0x30;
     want[2] = b.lo + b.o_relro + 0x40;
     sec = save_words(&a, LAY_ANDROID, w, 3, "the test's words", &n, &st);
-    CHECK(sec != NULL && st.left == 0 && st.data == 3 && st.data_masked == 2,
-          "the two of one name by their contents, the private table by its name (%u data, %u by "
-          "contents, %u left)",
+    CHECK(sec != NULL && st.left == 0 && st.data == 3 && st.data_masked == 3,
+          "the two of one name and the private table (held once: ICO_XB_LOCAL_RULE) by their "
+          "contents (%u data, %u by contents, %u left)",
           st.data, st.data_masked, st.left);
     k = sec != NULL ? check_words(sec, n, &b, &a, LAY_ANDROID, &v) : ICO_XB_BAD;
-    CHECK(k == ICO_XB_OK && v.data_masked == 2,
+    CHECK(k == ICO_XB_OK && v.data_masked == 3,
           "B, its pointers its own: the masked contents match: %d %s", k, v.why);
     if (k == ICO_XB_OK) {
         translate(&v, &a, &b, w, 3, &missed);
@@ -2146,6 +2168,646 @@ static void test_xlate(void)
     free(sec);
     pg_free(&a);
     pg_free(&b);
+}
+
+/* --- a changed function of a repeated name held by its start -------------------- */
+
+/* g_sel number `ord` at off in g: mov x0, #imm; ret */
+static void ns_put(Pg *g, uint64_t off, unsigned imm)
+{
+    put32le(g->mem + off, 0xD2800000u | (uint32_t)imm << 5);
+    put32le(g->mem + off + 4, 0xD65F03C0u);
+}
+
+/* rows: every unit of g's table, (offset, the hash, the hash), sorted (a
+   legacy table's hashes under the current rules) */
+static size_t ns_rows(const Pg *g, uint64_t *rows, size_t max)
+{
+    size_t i, n = 0;
+
+    for (i = 0; i < g->tab->n_unit && n < max; i++, n++) {
+        rows[3 * n] = g->tab->unit[i].start - g->lo;
+        rows[3 * n + 1] = rows[3 * n + 2] =
+            ico_symtab_unit_hash_rules(g->tab, &g->tab->unit[i], ICO_CODE_HASH_RULES);
+    }
+    qsort(rows, n, 3 * sizeof *rows, xt_cmp);
+    return n;
+}
+
+static const IcoSymTab *s_ns_otab; /* the saving version's table given in place of A's */
+
+static int ns_check(const void *sec, size_t n, const Pg *b, const Pg *a, const uint64_t *rows,
+                    size_t nrow, IcoXbVerdict *v)
+{
+    IcoXbNow now;
+
+    memset(&now, 0, sizeof now);
+    now.tab = b->tab;
+    pg_image(b, &now.image);
+    now.game_lo[1] = b->lo + b->bss;
+    now.game_hi[1] = now.game_lo[1] + PG_BSS_N;
+    now.old_game_lo[1] = a->lo + a->bss;
+    now.old_game_hi[1] = now.old_game_lo[1] + PG_BSS_N;
+    now.old_image_lo = a->lo;
+    now.android = 1;
+    if (rows != NULL) {
+        now.old_tab = s_ns_otab != NULL ? s_ns_otab : a->tab;
+        now.old_hash = rows;
+        now.n_old_hash = nrow;
+    }
+    return ico_xb_check(sec, n, &now, v);
+}
+
+/* --- the package's check of a release's states (state_legacy_judge.h) ---------- */
+
+/* a legacy table's files in memory, read as the game reads its assets */
+typedef struct LjFile {
+    char path[64];
+    void *data;
+    size_t n;
+} LjFile;
+
+typedef struct LjDir {
+    LjFile f[12];
+    int n;
+} LjDir;
+
+static int lj_read(void *user, const char *path, void **data, size_t *n, char *err, size_t err_n)
+{
+    const LjDir *d = (const LjDir *)user;
+    int i;
+
+    for (i = 0; i < d->n; i++) {
+        if (strcmp(d->f[i].path, path) == 0) {
+            *data = malloc(d->f[i].n + 1);
+            if (*data == NULL) {
+                break;
+            }
+            memcpy(*data, d->f[i].data, d->f[i].n);
+            *n = d->f[i].n;
+            return 0;
+        }
+    }
+    snprintf(err, err_n, "no such file");
+    return -1;
+}
+
+static void lj_put(LjDir *d, const char *path, const void *b, size_t n)
+{
+    LjFile *f = &d->f[d->n++];
+
+    snprintf(f->path, sizeof f->path, "%s", path);
+    f->data = malloc(n ? n : 1);
+    if (f->data != NULL) {
+        memcpy(f->data, b, n);
+    }
+    f->n = n;
+}
+
+static void lj_put_z(LjDir *d, const char *path, const void *b, size_t n)
+{
+    size_t zn = 0;
+    void *z = tdefl_compress_mem_to_heap(b, n, &zn, TDEFL_DEFAULT_MAX_PROBES);
+
+    lj_put(d, path, z, zn);
+    free(z);
+}
+
+static void lj_free(LjDir *d)
+{
+    int i;
+
+    for (i = 0; i < d->n; i++) {
+        free(d->f[i].data);
+    }
+    d->n = 0;
+}
+
+/* text gzipped into gz (at most 4096 bytes): its size */
+static size_t lj_gzip(const char *text, size_t n, uint8_t *gz)
+{
+    size_t zn = 0, gn;
+    void *z = tdefl_compress_mem_to_heap(text, n, &zn, TDEFL_DEFAULT_MAX_PROBES);
+    const mz_ulong crc = mz_crc32(MZ_CRC32_INIT, (const unsigned char *)text, n);
+    int k;
+
+    static const uint8_t head[10] = {0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff};
+
+    if (z == NULL || zn > 4096 - 18) {
+        free(z);
+        return 0;
+    }
+    memcpy(gz, head, sizeof head);
+    memcpy(gz + 10, z, zn);
+    gn = 10 + zn;
+    for (k = 0; k < 4; k++) {
+        gz[gn++] = (uint8_t)(crc >> (8 * k));
+    }
+    for (k = 0; k < 4; k++) {
+        gz[gn++] = (uint8_t)(n >> (8 * k));
+    }
+    free(z);
+    return gn;
+}
+
+/* the release's legacy table as tools/state_legacy_table.py writes a format 3
+   one: its symbol file (A's lines) gzipped and cut in two parts when `split`
+   (syms.gzip, syms.gzip.1), its code hashes, taken.z naming the start at
+   `taken`, and, when lo_size is not 0, one compiler-private object
+   (locals.z) holding a window its states hold (rohold.z).  `syms`: 0 lists
+   no symbol file, 1 lists it, 2 lists both parts and leaves the second out,
+   3 lists an earlier release's namesakes.gzip in its place (A's lines of
+   g_sel and ico_diag_init, as namesakes_text keeps them) with taken.z
+   naming f_after (0x200 past `taken`, its name held once) too */
+static void lj_table(LjDir *d, const Pg *a, const uint64_t *rows, size_t nrow, uint64_t taken,
+                     int split, int syms, uint64_t lo_off, uint64_t lo_size, uint64_t lo_hash)
+{
+    char man[512], line[160], keep[1400];
+    uint8_t gz[4096], hz[20 * 32];
+    size_t gn, i, cut, kn = 0;
+    const char *p = a->nm, *end = a->nm + a->nm_n;
+    int k;
+
+    if (syms == 3) {
+        while (p < end) {
+            const char *nl = (const char *)memchr(p, '\n', (size_t)(end - p));
+            const size_t ln = (size_t)((nl != NULL ? nl + 1 : end) - p);
+
+            if (ln < sizeof line) {
+                memcpy(line, p, ln);
+                line[ln] = '\0';
+                if (ln < sizeof keep - kn && (strstr(line, " g_sel\n") != NULL ||
+                                              strstr(line, " ico_diag_init\n") != NULL)) {
+                    memcpy(keep + kn, p, ln);
+                    kn += ln;
+                }
+            }
+            p += ln;
+        }
+        gn = lj_gzip(keep, kn, gz);
+    } else {
+        gn = lj_gzip(a->nm, a->nm_n, gz);
+    }
+    cut = split ? gn / 2 : gn;
+    lj_put(d, "index.txt", "android-arm64 release v9.9.9-android v9.9.8-1-gtest\n", 52);
+    snprintf(man, sizeof man,
+             "commit v9.9.8-1-gtest\nplatform android-arm64\nkind release\nrecord 3\n"
+             "hash_rules %d\nhash_verify_rules 2\nhashes %zu\n%s%s"
+             "file hashes.z 1 x\nfile taken.z 1 x\n%s",
+             ICO_CODE_HASH_RULES, nrow,
+             syms == 3 ? "file namesakes.gzip 1 x\n"
+             : syms    ? "file syms.gzip 1 x\n"
+                       : "",
+             syms && syms != 3 && split ? "file syms.gzip.1 1 x\n" : "",
+             lo_size ? "file locals.z 1 x\nfile rohold.z 1 x\n" : "");
+    lj_put(d, "v9.9.9-android/manifest.txt", man, strlen(man));
+    lj_put(d, syms == 3 ? "v9.9.9-android/namesakes.gzip" : "v9.9.9-android/syms.gzip", gz, cut);
+    if (split && syms != 2) {
+        lj_put(d, "v9.9.9-android/syms.gzip.1", gz + cut, gn - cut);
+    }
+    for (i = 0; i < nrow && i < 32; i++) {
+        for (k = 0; k < 4; k++) {
+            hz[20 * i + k] = (uint8_t)(rows[3 * i] >> (8 * k));
+        }
+        for (k = 0; k < 8; k++) {
+            hz[20 * i + 4 + k] = (uint8_t)(rows[3 * i + 1] >> (8 * k));
+            hz[20 * i + 12 + k] = (uint8_t)(rows[3 * i + 2] >> (8 * k));
+        }
+    }
+    lj_put_z(d, "v9.9.9-android/hashes.z", hz, 20 * (nrow < 32 ? nrow : 32));
+    if (syms == 3) {
+        snprintf(line, sizeof line, "%llx g - g_sel\n%llx d - f_after\n", (unsigned long long)taken,
+                 (unsigned long long)(taken + 0x200));
+    } else {
+        snprintf(line, sizeof line, "%llx g 1 g_sel\n", (unsigned long long)taken);
+    }
+    lj_put_z(d, "v9.9.9-android/taken.z", line, strlen(line));
+    if (lo_size != 0) {
+        snprintf(line, sizeof line, "%llx %llx %016llx 0 x.c:.Ltab\n", (unsigned long long)lo_off,
+                 (unsigned long long)lo_size, (unsigned long long)lo_hash);
+        lj_put_z(d, "v9.9.9-android/locals.z", line, strlen(line));
+        snprintf(line, sizeof line, "0 %llx %llx 0 00 a held window\n",
+                 (unsigned long long)(lo_off + 8), (unsigned long long)lo_off);
+        lj_put_z(d, "v9.9.9-android/rohold.z", line, strlen(line));
+    }
+}
+
+/* the judge over A's table against B: its status, *res, and its lines in out */
+static int lj_judge(LjDir *d, Pg *b, IcoLegacyJudge *res, char *out, size_t out_n)
+{
+    IcoStateImage im;
+    /* in the test's own directory (ctest runs it in the build tree) */
+    FILE *f = fopen("state_name_legacy_judge.txt", "w+b");
+    size_t got = 0;
+    int k;
+
+    out[0] = '\0';
+    if (f == NULL) {
+        return -100;
+    }
+    pg_image(b, &im);
+    ico_xb_image(b->tab, &im);
+    k = ico_legacy_judge(lj_read, d, "android-arm64", "v9.9.8-1-gtest", b->tab, &im, f, res);
+    rewind(f);
+    got = fread(out, 1, out_n - 1, f);
+    out[got] = '\0';
+    fclose(f);
+    (void)remove("state_name_legacy_judge.txt");
+    return k;
+}
+
+/* The package's check (tools/state_carry_check.py legacy) runs the load's
+   own reading of the release's table and its own verdicts: v0.12.7-rc4's
+   load could not read v0.12.6's symbol file (a format 3 table's syms.gzip
+   and syms.gzip.1 were never loaded), so the namesake rule refused the
+   phone's state holding group_select's start while the Python gate passed
+   it.  A's table in two symbol parts: the changed first g_sel told apart;
+   both changed: refused; a table listing no symbol file or missing its
+   second part: the table cannot be read (status 1); a held window inside a
+   compiler-private object found by the object rule, and refused once its
+   bytes change.  An earlier release's table with its namesakes file in
+   place of the symbol file (namesakes.gzip): the same verdicts on g_sel,
+   and a function its taken.z names that the file does not hold judged as
+   held once in that release. */
+static void test_legacy_judge(void)
+{
+    static const char ea[] = "0000000000002000 t g_sel\n"
+                             "0000000000002100 t g_sel\n"
+                             "0000000000002200 T f_after\n"
+                             "0000000000006900 0000000000000010 r .Ltab x.c\n";
+    static const char eb[] = "0000000000002040 t g_sel\n"
+                             "0000000000002140 t g_sel\n"
+                             "0000000000002240 T f_after\n"
+                             "0000000000006a00 0000000000000010 r .Ltab x.c\n";
+    static const uint8_t tab[16] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+    Pg a, b;
+    LjDir d;
+    IcoLegacyJudge r;
+    uint64_t rows[3 * 32], lh;
+    size_t nrow;
+    char out[4096];
+    int k, i;
+
+    memset(&d, 0, sizeof d);
+    s_pg_extra = ea;
+    k = pg_make(&a, 0x1000, 0x1100, PG_BSS, 0x13000);
+    s_pg_extra = eb;
+    if (k != 0 || pg_make(&b, 0x1200, 0x1300, PG_BSS + 0x400, 0x14000) != 0) {
+        s_pg_extra = NULL;
+        pg_free(&a);
+        pg_free(&b);
+        return;
+    }
+    s_pg_extra = NULL;
+    ns_put(&a, 0x2000, 1);
+    ns_put(&a, 0x2100, 2);
+    ns_put(&a, 0x2200, 9);
+    ns_put(&b, 0x2040, 3); /* changed */
+    ns_put(&b, 0x2140, 2);
+    ns_put(&b, 0x2240, 9);
+    memcpy(a.mem + 0x6900, tab, sizeof tab);
+    memcpy(b.mem + 0x6a00, tab, sizeof tab);
+    lh = xxh3_64(tab, sizeof tab);
+    nrow = ns_rows(&a, rows, 32);
+
+    lj_table(&d, &a, rows, nrow, 0x2000, 1, 1, 0x6900, sizeof tab, lh);
+    k = lj_judge(&d, &b, &r, out, sizeof out);
+    CHECK(k == 0 && r.told == 1 && r.refused == 0 && strstr(out, "start told g_sel#0 g") != NULL,
+          "the symbol file in two parts: the changed first g_sel told apart: %d told %llu refused "
+          "%llu\n%s",
+          k, r.told, r.refused, out);
+    CHECK(r.inside == 1 && r.found == 1 && r.local_refused == 0,
+          "the held window in .Ltab found by its object: %llu %llu %llu", r.inside, r.found,
+          r.local_refused);
+    lj_free(&d);
+
+    /* an earlier release's table: its namesakes file in place of the symbol
+       file (v0.12.7-rc5 could tell group_select apart for v0.12.6's states
+       alone, every earlier release's took its checkpoint), f_after named
+       by taken.z alone */
+    lj_table(&d, &a, rows, nrow, 0x2000, 0, 3, 0, 0, 0);
+    k = lj_judge(&d, &b, &r, out, sizeof out);
+    CHECK(k == 0 && r.starts == 2 && r.told == 1 && r.same == 1 && r.refused == 0 &&
+              strstr(out, "start told g_sel#0 g") != NULL &&
+              strstr(out, "start same f_after d") != NULL,
+          "the namesakes file: the changed first g_sel told apart, f_after the same: %d %llu "
+          "starts, %llu told, %llu same, %llu refused\n%s",
+          k, r.starts, r.told, r.same, r.refused, out);
+    lj_free(&d);
+
+    /* the second g_sel changed too: which is which cannot be told (B made
+       again: a table keeps its functions' hashes from the first ask) */
+    for (i = 0; i < 2; i++) {
+        pg_free(&b);
+        s_pg_extra = eb;
+        k = pg_make(&b, 0x1200, 0x1300, PG_BSS + 0x400, 0x14000);
+        s_pg_extra = NULL;
+        if (k != 0) {
+            pg_free(&a);
+            return;
+        }
+        ns_put(&b, 0x2040, 3);
+        ns_put(&b, 0x2140, i == 0 ? 4 : 2);
+        ns_put(&b, 0x2240, 9);
+        memcpy(b.mem + 0x6a00, tab, sizeof tab);
+        if (i == 1) {
+            break; /* as before, for the cases below */
+        }
+        lj_table(&d, &a, rows, nrow, 0x2000, 1, 1, 0, 0, 0);
+        k = lj_judge(&d, &b, &r, out, sizeof out);
+        CHECK(k == 0 && r.told == 0 && r.refused == 1 &&
+                  strstr(out, "start changed g_sel#0") != NULL,
+              "both g_sel changed: refused: %d\n%s", k, out);
+        lj_free(&d);
+        lj_table(&d, &a, rows, nrow, 0x2000, 0, 3, 0, 0, 0);
+        k = lj_judge(&d, &b, &r, out, sizeof out);
+        CHECK(k == 0 && r.told == 0 && r.refused == 1 &&
+                  strstr(out, "start changed g_sel#0") != NULL,
+              "both g_sel changed, the namesakes file: refused: %d\n%s", k, out);
+        lj_free(&d);
+    }
+
+    /* the table cannot be read as the load reads it */
+    for (i = 0; i < 2; i++) {
+        lj_table(&d, &a, rows, nrow, 0x2000, 1, i == 0 ? 0 : 2, 0, 0, 0);
+        k = lj_judge(&d, &b, &r, out, sizeof out);
+        CHECK(k == 1 && strstr(out, "legacy refused-table") != NULL,
+              "%s: the table refused: %d\n%s",
+              i == 0 ? "no symbol file listed" : "its second part missing", k, out);
+        lj_free(&d);
+    }
+
+    /* the object's bytes changed here */
+    b.mem[0x6a00 + 3] ^= 0x40;
+    lj_table(&d, &a, rows, nrow, 0x2000, 0, 1, 0x6900, sizeof tab, lh);
+    k = lj_judge(&d, &b, &r, out, sizeof out);
+    CHECK(k == 0 && r.local_refused == 1 && strstr(out, "local refused 6908 x.c:.Ltab") != NULL,
+          "the held window's object changed: refused: %d\n%s", k, out);
+    lj_free(&d);
+    printf("state_name: the package's check of a release's states runs the load's own code\n");
+    pg_free(&a);
+    pg_free(&b);
+}
+
+/* ICO_XB_NAMESAKE_RULE: the state holds a function pointer to the first of
+   two statics "g_sel" in its arena (a menu table's entry), and B changed
+   that one's code (issue: the Way Test's group_select, v0.12.6 -> v0.12.7).
+   Without the saving version's functions it is refused, asking for them;
+   with them it loads and the word names B's first g_sel, since the second
+   is unchanged at its ordinal.  Refused still: both changed, B's first
+   holding A's second's code (which is which cannot be told), B holding one
+   g_sel, and a return address inside the changed one. */
+static void test_namesake(void)
+{
+    static const char ea[] = "0000000000002000 t g_sel\n"
+                             "0000000000002100 t g_sel\n"
+                             "0000000000002200 T f_after\n";
+    static const char eb[] = "0000000000002040 t g_sel\n"
+                             "0000000000002140 t g_sel\n"
+                             "0000000000002240 T f_after\n";
+    static const char eb1[] = "0000000000002040 t g_sel\n"
+                              "0000000000002240 T f_after\n";
+    static const char *const kCase[] = {"B's second changed too",
+                                        "B's first holds A's second's code", "B holds one g_sel"};
+    Pg a, b;
+    IcoXbStats st;
+    IcoXbVerdict v;
+    uint64_t arena[1], regs[1], rows[3 * 32];
+    size_t n = 0, n2 = 0, nrow;
+    void *sec, *sec2;
+    int k, i;
+
+    s_pg_extra = ea;
+    k = pg_make(&a, 0x1000, 0x1100, PG_BSS, 0x13000);
+    s_pg_extra = eb;
+    if (k != 0 || pg_make(&b, 0x1200, 0x1300, PG_BSS + 0x400, 0x14000) != 0) {
+        s_pg_extra = NULL;
+        pg_free(&a);
+        pg_free(&b);
+        return;
+    }
+    s_pg_extra = NULL;
+    ns_put(&a, 0x2000, 1);
+    ns_put(&a, 0x2100, 2);
+    ns_put(&a, 0x2200, 9);
+    ns_put(&b, 0x2040, 3); /* changed */
+    ns_put(&b, 0x2140, 2);
+    ns_put(&b, 0x2240, 9);
+    arena[0] = a.lo + 0x2000; /* the first g_sel's start: a function pointer */
+    sec = pg_save(&a, NULL, 0, NULL, 0, arena, 1, &n, &st);
+    regs[0] = a.lo + 0x2004; /* a return address inside it */
+    sec2 = pg_save(&a, regs, 1, NULL, 0, arena, 1, &n2, &st);
+    nrow = ns_rows(&a, rows, 32);
+    CHECK(sec != NULL && sec2 != NULL, "A's records");
+    if (sec != NULL && sec2 != NULL) {
+        k = ns_check(sec, n, &b, &a, NULL, 0, &v);
+        CHECK(k == ICO_XB_CODE && v.want_namesakes && strstr(v.why, "g_sel changed") != NULL,
+              "without A's functions: refused, asking for them: %d %d %s", k, v.want_namesakes,
+              v.why);
+        ico_xb_verdict_free(&v);
+        k = ns_check(sec, n, &b, &a, rows, nrow, &v);
+        CHECK(k == ICO_XB_OK && v.namesakes == 1 && strstr(v.namesake_txt, "g_sel") != NULL,
+              "with them: loads, one told apart (%u, %s): %s", v.namesakes, v.namesake_txt, v.why);
+        if (k == ICO_XB_OK) {
+            CHECK(pg_xlate(&v, arena[0], 0) == b.lo + 0x2040,
+                  "the pointer names B's first g_sel: +0x%llx",
+                  (unsigned long long)(pg_xlate(&v, arena[0], 0) - b.lo));
+        }
+        ico_xb_verdict_free(&v);
+        k = ns_check(sec2, n2, &b, &a, rows, nrow, &v);
+        CHECK(k == ICO_XB_CODE && strstr(v.why, "g_sel changed") != NULL,
+              "a return address inside the changed g_sel: refused: %d %s", k, v.why);
+        ico_xb_verdict_free(&v);
+    }
+    for (i = 0; i < 3 && sec != NULL; i++) {
+        pg_free(&b);
+        s_pg_extra = i == 2 ? eb1 : eb;
+        k = pg_make(&b, 0x1200, 0x1300, PG_BSS + 0x400, 0x14000);
+        s_pg_extra = NULL;
+        if (k != 0) {
+            break;
+        }
+        ns_put(&b, 0x2040, i == 1 ? 2 : 3);
+        ns_put(&b, 0x2140, i == 0 ? 4 : 2);
+        ns_put(&b, 0x2240, 9);
+        k = ns_check(sec, n, &b, &a, rows, nrow, &v);
+        CHECK(k == ICO_XB_CODE && v.namesakes == 0 && strstr(v.why, "g_sel changed") != NULL,
+              "%s: refused: %d %s", kCase[i], k, v.why);
+        ico_xb_verdict_free(&v);
+    }
+    printf("state_name: a changed function of a repeated name held by its start\n");
+    free(sec);
+    free(sec2);
+    pg_free(&a);
+    pg_free(&b);
+}
+
+/* one build of test_namesake_cases: its symbol lines and, per namesake or
+   other function, its place and code (mov x0, #imm; ret) */
+typedef struct NsSide {
+    const char *syms;
+    uint64_t at[4];
+    unsigned imm[4];
+    int n;
+} NsSide;
+
+/* A's state holding A's function at `held` in its arena, checked by B with
+   A's table rows (all of them but the one at drop, when drop is not 0; with
+   the saving version's symbols read from A's own lines where `from` is
+   replaced by `to`, when from is not NULL): the verdict's kind */
+static int ns_case(const NsSide *as, const NsSide *bs, uint64_t held, uint64_t drop,
+                   const char *from, const char *to, IcoXbVerdict *v, uint64_t *xl)
+{
+    Pg a, b;
+    IcoXbStats st;
+    IcoSymTab *ot = NULL;
+    uint64_t arena[1], rows[3 * 32];
+    size_t n = 0, nrow, i, j;
+    void *sec;
+    int k;
+
+    memset(v, 0, sizeof *v);
+    s_pg_extra = as->syms;
+    k = pg_make(&a, 0x1000, 0x1100, PG_BSS, 0x13000);
+    s_pg_extra = bs->syms;
+    k |= pg_make(&b, 0x1200, 0x1300, PG_BSS + 0x400, 0x14000);
+    s_pg_extra = NULL;
+    if (k != 0) {
+        pg_free(&a);
+        pg_free(&b);
+        return -100;
+    }
+    for (i = 0; i < (size_t)as->n; i++) {
+        ns_put(&a, as->at[i], as->imm[i]);
+    }
+    for (i = 0; i < (size_t)bs->n; i++) {
+        ns_put(&b, bs->at[i], bs->imm[i]);
+    }
+    arena[0] = a.lo + held;
+    sec = pg_save(&a, NULL, 0, NULL, 0, arena, 1, &n, &st);
+    nrow = ns_rows(&a, rows, 32);
+    for (i = j = 0; i < nrow; i++) {
+        if (drop == 0 || rows[3 * i] != drop) {
+            memmove(rows + 3 * j++, rows + 3 * i, 3 * sizeof *rows);
+        }
+    }
+    nrow = j;
+    if (from != NULL) {
+        /* A's lines with one namesake placed otherwise, at A's image */
+        char nm[1400], why[160], *p;
+        IcoSymTabEnv e;
+        uint64_t moved = 0;
+
+        memcpy(nm, a.nm, a.nm_n);
+        nm[a.nm_n] = '\0';
+        p = strstr(nm, from);
+        if (p != NULL && strlen(from) == strlen(to)) {
+            memcpy(p, to, strlen(to));
+            (void)sscanf(to, "%llx", (unsigned long long *)&moved);
+        }
+        memset(&e, 0, sizeof e);
+        e.anchor = "ico_diag_init";
+        e.anchor_addr = a.lo + 0x1800;
+        e.check = "ico_diag_log";
+        e.check_addr = a.lo + 0x1880;
+        e.image_lo = a.lo;
+        e.image_hi = a.hi;
+        e.text_lo = a.lo + 0x1000;
+        e.text_hi = a.lo + 0x5000;
+        e.game_lo[1] = a.lo + PG_BSS;
+        e.game_hi[1] = e.game_lo[1] + PG_BSS_N;
+        e.arch = ICO_CODE_A64;
+        ot = ico_symtab_parse(nm, a.nm_n, &e, why, sizeof why);
+        CHECK(ot != NULL, "the saving version's table placed otherwise: %s", why);
+        /* the moved one's row: the held one's code (only its start differs) */
+        for (i = 0; i < nrow && moved != 0; i++) {
+            if (rows[3 * i] == held && nrow < 32) {
+                rows[3 * nrow] = moved;
+                rows[3 * nrow + 1] = rows[3 * i + 1];
+                rows[3 * nrow + 2] = rows[3 * i + 2];
+                nrow++;
+                qsort(rows, nrow, 3 * sizeof *rows, xt_cmp);
+                break;
+            }
+        }
+        s_ns_otab = ot;
+    }
+    k = sec != NULL ? ns_check(sec, n, &b, &a, rows, nrow, v) : -101;
+    s_ns_otab = NULL;
+    *xl = k == ICO_XB_OK ? pg_xlate(v, arena[0], 0) - b.lo : 0;
+    ico_symtab_free(ot);
+    free(sec);
+    pg_free(&a);
+    pg_free(&b);
+    return k;
+}
+
+/* ICO_XB_NAMESAKE_RULE's refusals, each a check of its own (a mutation
+   that drops one is caught by its case): A's two namesakes of one code,
+   swapped in B with the one now first changed (which was which is not
+   known); three namesakes, two of them of one code; a third namesake
+   added in front (the counts differ, every old one still there); the
+   record's start not the saving table's start of that number; the saving
+   table without a namesake's row, without the changed one's own row.  And
+   the base case loads. */
+static void test_namesake_cases(void)
+{
+    static const char e2[] = "0000000000002000 t g_sel\n"
+                             "0000000000002100 t g_sel\n"
+                             "0000000000002200 T f_after\n";
+    static const char e2b[] = "0000000000002040 t g_sel\n"
+                              "0000000000002140 t g_sel\n"
+                              "0000000000002240 T f_after\n";
+    static const char e3[] = "0000000000002000 t g_sel\n"
+                             "0000000000002100 t g_sel\n"
+                             "0000000000002180 t g_sel\n"
+                             "0000000000002200 T f_after\n";
+    static const char e3b[] = "0000000000002040 t g_sel\n"
+                              "0000000000002140 t g_sel\n"
+                              "00000000000021c0 t g_sel\n"
+                              "0000000000002240 T f_after\n";
+    const NsSide a2 = {e2, {0x2000, 0x2100, 0x2200}, {1, 2, 9}, 3};
+    const NsSide b2 = {e2b, {0x2040, 0x2140, 0x2240}, {3, 2, 9}, 3};
+    const NsSide a2same = {e2, {0x2000, 0x2100, 0x2200}, {2, 2, 9}, 3};
+    const NsSide a3 = {e3, {0x2000, 0x2100, 0x2180, 0x2200}, {1, 2, 2, 9}, 4};
+    const NsSide b3 = {e3b, {0x2040, 0x2140, 0x21c0, 0x2240}, {3, 2, 2, 9}, 4};
+    /* old A#0 (1), B#1 (2); new X#0 (5), B#1 (2), A'#2 (3) */
+    const NsSide bfront = {e3b, {0x2040, 0x2140, 0x21c0, 0x2240}, {5, 2, 3, 9}, 4};
+    IcoXbVerdict v;
+    uint64_t xl = 0;
+    int k;
+
+    k = ns_case(&a2, &b2, 0x2000, 0, NULL, NULL, &v, &xl);
+    CHECK(k == ICO_XB_OK && v.namesakes == 1 && xl == 0x2040, "the base case loads: %d +0x%llx %s",
+          k, (unsigned long long)xl, v.why);
+    ico_xb_verdict_free(&v);
+    k = ns_case(&a2same, &b2, 0x2000, 0, NULL, NULL, &v, &xl);
+    CHECK(k == ICO_XB_CODE && v.namesakes == 0,
+          "A's two namesakes of one code, B's first changed: refused: %d %s", k, v.why);
+    ico_xb_verdict_free(&v);
+    k = ns_case(&a3, &b3, 0x2000, 0, NULL, NULL, &v, &xl);
+    CHECK(k == ICO_XB_CODE && v.namesakes == 0, "three namesakes, two of one code: refused: %d %s",
+          k, v.why);
+    ico_xb_verdict_free(&v);
+    k = ns_case(&a2, &bfront, 0x2000, 0, NULL, NULL, &v, &xl);
+    CHECK(k == ICO_XB_CODE && v.namesakes == 0,
+          "a namesake added in front (two then three): refused: %d +0x%llx %s", k,
+          (unsigned long long)xl, v.why);
+    ico_xb_verdict_free(&v);
+    k = ns_case(&a2, &b2, 0x2000, 0, "0000000000002000 t g_sel", "0000000000002010 t g_sel", &v,
+                &xl);
+    CHECK(k == ICO_XB_CODE && v.namesakes == 0,
+          "the saving table's first g_sel not at the record's start: refused: %d %s", k, v.why);
+    ico_xb_verdict_free(&v);
+    k = ns_case(&a2, &b2, 0x2000, 0x2100, NULL, NULL, &v, &xl);
+    CHECK(k == ICO_XB_CODE && v.namesakes == 0, "no row for the namesake: refused: %d %s", k,
+          v.why);
+    ico_xb_verdict_free(&v);
+    k = ns_case(&a2, &b2, 0x2000, 0x2000, NULL, NULL, &v, &xl);
+    CHECK(k == ICO_XB_CODE && v.namesakes == 0, "no row for the changed one: refused: %d %s", k,
+          v.why);
+    ico_xb_verdict_free(&v);
+    printf("state_name: a changed function of a repeated name: every refusal of the rule\n");
 }
 
 /* --- a word at the start of an anonymous constant ---------------------------------- */
@@ -4140,6 +4802,455 @@ static void test_literal(void)
     printf("state_name: a text of the merged strings found by its whole literal\n");
 }
 
+/* --- a word inside a compiler-private object (ICO_XB_LOCAL_RULE) ------------------- */
+
+#define LC_OLD (WP_RO + 0x100u)  /* A's switch table (no symbol names it in A) */
+#define LC_TWIN (WP_RO + 0x500u) /* A's other table, the same first 20 bytes */
+#define LC_KEY "Packet.c:.rodata..Lswitch.table.f"
+
+static const unsigned char kLcTab[24] = {0x44, 0, 0, 0, 0x80, 0, 0, 0, 0x48, 0, 0, 0,
+                                         0x80, 0, 0, 0, 0x42, 0, 0, 0, 0x80, 0, 0, 0};
+
+static int lc_check(const void *sec, size_t n, const Pg *b, const Pg *a, const IcoLegacyLocal *lo,
+                    size_t n_lo, IcoXbVerdict *v)
+{
+    IcoXbNow now;
+
+    memset(&now, 0, sizeof now);
+    now.tab = b->tab;
+    wp_image(b, &now.image);
+    now.game_lo[1] = b->lo + b->bss;
+    now.game_hi[1] = now.game_lo[1] + PG_BSS_N;
+    now.old_game_lo[1] = a->lo + a->bss;
+    now.old_game_hi[1] = now.old_game_lo[1] + PG_BSS_N;
+    now.old_image_lo = a->lo;
+    now.android = 1;
+    now.old_local = lo;
+    now.n_old_local = n_lo;
+    return ico_xb_check(sec, n, &now, v);
+}
+
+/* v0.12.6's pac_MakePacket in small: A's switch table of values (24 bytes,
+   no symbol) follows a 2-byte constant, and A's second table holds the
+   same first 20 bytes after two zero bytes, so the window of a word into the first grows into
+   the constant before it; B pads the table by 4 bytes (another file's new
+   table before it), and the window is found nowhere.  The saving build's
+   objects (its legacy table's locals.z) find the word by the object alone:
+   at its key and ordinal, or as the one of its key with its bytes when B
+   numbers it otherwise; refused when its bytes changed, when it is gone or
+   when two of its key hold its bytes, even where the window's bytes would
+   be found; without the objects, the window rule as before. */
+static void test_local(void)
+{
+    static const struct {
+        const char *what;
+        int locals; /* the saving build's objects given */
+        int b_kind; /* 0 its key's one object moved, 1 its bytes changed, 2 gone, 3 numbered
+                          second (the first of its key another table), 4 two of its key with its
+                          bytes, neither at its ordinal, 5 B as A (no symbol: the window found),
+                          6 its ordinal an object of no given size, two sized with its bytes */
+        int ok;
+        uint64_t to; /* the word's offset in B */
+        const char *why;
+    } c[] = {
+        {"no objects: the window grown into the constant before it", 0, 0, 0, 0, "is missing"},
+        {"its object at its key and ordinal", 1, 0, 1, WP_RO + 0x304u + 8u, NULL},
+        {"its object's bytes changed", 1, 1, 0, 0, "(number 1 of its name) is changed or missing"},
+        {"its object gone (the window's bytes still here)", 1, 2, 0, 0,
+         "(number 1 of its name) is changed or missing"},
+        {"its object numbered second here", 1, 3, 1, WP_RO + 0x404u + 8u, NULL},
+        {"two of its key with its bytes", 1, 4, 0, 0, "is in more than one place"},
+        {"no objects, B as A: the window found", 0, 5, 1, LC_OLD + 8u, NULL},
+        {"unsized at its ordinal, two sized with its bytes", 1, 6, 0, 0,
+         "is in more than one place"},
+    };
+
+    size_t i;
+
+    for (i = 0; i < sizeof c / sizeof c[0]; i++) {
+        Pg a, b;
+        IcoXbVerdict v;
+        IcoLegacyLocal lo;
+        uint64_t stack[1];
+        char extra[512];
+        void *sec;
+        size_t n = 0;
+        int k = 0;
+
+        if (pg_make(&a, 0x1000, 0x1100, PG_BSS, 0x13000) != 0) {
+            pg_free(&a);
+            return;
+        }
+        a.mem[LC_OLD - 2] = 0x8b; /* the constant before it */
+        memcpy(a.mem + LC_OLD, kLcTab, sizeof kLcTab);
+        memcpy(a.mem + LC_TWIN, kLcTab, 20);
+        a.mem[LC_TWIN + 20] = 0x43;
+        extra[0] = '\0';
+        if (c[i].b_kind == 0 || c[i].b_kind == 1) {
+            k = snprintf(extra, sizeof extra, "%016x %016x r .rodata..Lswitch.table.f Packet.c\n",
+                         WP_RO + 0x304u, 24u);
+        } else if (c[i].b_kind == 6) {
+            /* no size given (never exact), then two sized copies */
+            k = snprintf(extra, sizeof extra,
+                         "%016x r Packet.c:.rodata..Lswitch.table.f\n"
+                         "%016x %016x r .rodata..Lswitch.table.f Packet.c\n"
+                         "%016x %016x r .rodata..Lswitch.table.f Packet.c\n",
+                         WP_RO + 0x304u, WP_RO + 0x404u, 24u, WP_RO + 0x604u, 24u);
+        } else if (c[i].b_kind == 3 || c[i].b_kind == 4) {
+            k = snprintf(extra, sizeof extra,
+                         "%016x %016x r .rodata..Lswitch.table.f Packet.c\n"
+                         "%016x %016x r .rodata..Lswitch.table.f Packet.c\n",
+                         WP_RO + 0x304u, 24u, WP_RO + 0x404u, 24u);
+            if (c[i].b_kind == 4) {
+                snprintf(extra + k, sizeof extra - (size_t)k,
+                         "%016x %016x r .rodata..Lswitch.table.f Packet.c\n", WP_RO + 0x604u, 24u);
+            }
+        }
+        s_pg_extra = extra;
+        k = pg_make(&b, 0x1200, 0x1300, PG_BSS + 0x400, 0x14000);
+        s_pg_extra = NULL;
+        if (k != 0) {
+            pg_free(&a);
+            pg_free(&b);
+            return;
+        }
+        if (c[i].b_kind == 5) {
+            memcpy(b.mem + WP_RO, a.mem + WP_RO, 0x2000);
+        } else {
+            b.mem[WP_RO + 0x300u] = 0x8b; /* the constant, then 4 bytes of padding */
+            memcpy(b.mem + WP_RO + 0x304u, kLcTab, sizeof kLcTab);
+            memcpy(b.mem + LC_TWIN, kLcTab, 20);
+            b.mem[LC_TWIN + 20] = 0x43;
+        }
+        if (c[i].b_kind == 1) {
+            b.mem[WP_RO + 0x304u + 16u] = 0x41;
+        } else if (c[i].b_kind == 2) {
+            /* the window's bytes where A had them, no object of its key */
+            memcpy(b.mem + LC_OLD - 2, a.mem + LC_OLD - 2, sizeof kLcTab + 2);
+        } else if (c[i].b_kind == 6) {
+            memcpy(b.mem + WP_RO + 0x404u, kLcTab, sizeof kLcTab);
+            memcpy(b.mem + WP_RO + 0x604u, kLcTab, sizeof kLcTab);
+        } else if (c[i].b_kind == 3 || c[i].b_kind == 4) {
+            memset(b.mem + WP_RO + 0x304u, 0x11, sizeof kLcTab);
+            memcpy(b.mem + WP_RO + 0x404u, kLcTab, sizeof kLcTab);
+            if (c[i].b_kind == 4) {
+                memcpy(b.mem + WP_RO + 0x604u, kLcTab, sizeof kLcTab);
+            }
+        }
+        lo.off = LC_OLD;
+        lo.size = sizeof kLcTab;
+        lo.hash = xxh3_64(kLcTab, sizeof kLcTab);
+        lo.ordinal = 0;
+        lo.key = LC_KEY;
+        stack[0] = a.lo + LC_OLD + 8u; /* the second entry */
+        sec = wp_save(&a, stack, 1, NULL, 0, &n);
+        k = sec != NULL ? lc_check(sec, n, &b, &a, &lo, c[i].locals ? 1u : 0u, &v) : ICO_XB_BAD;
+        if (c[i].ok) {
+            CHECK(k == ICO_XB_OK && pg_xlate(&v, stack[0], 1) == b.lo + c[i].to &&
+                      v.locals == (unsigned)c[i].locals,
+                  "%s: loads, the word at 0x%llx: %d %u %s", c[i].what,
+                  (unsigned long long)(pg_xlate(&v, stack[0], 1) - b.lo), k, v.locals, v.why);
+        } else {
+            CHECK(k == ICO_XB_DATA && v.locals == 0 && strstr(v.why, c[i].why) != NULL &&
+                      (!c[i].locals || strstr(v.why, LC_KEY) != NULL),
+                  "%s: refused: %d %s", c[i].what, k, v.why);
+        }
+        ico_xb_verdict_free(&v);
+        free(sec);
+        pg_free(&a);
+        pg_free(&b);
+    }
+    printf("state_name: a word inside a compiler-private object found by the object alone\n");
+}
+
+/* --- a function's jump tables (ICO_XB_JUMP_RULE): the gate's fixture ------------------- */
+
+#define JT_BASE (WP_RO + 0x100u) /* the fixture's offset 0 in A and in B */
+#define JT_KEY "FileManager.c:.rodata.f"
+
+/* hex digits into b (at most n bytes): the count */
+static size_t jt_hex(const char *s, unsigned char *b, size_t n)
+{
+    size_t k = 0;
+    unsigned v;
+
+    while (k < n && sscanf(s, "%2x", &v) == 1 && s[0] != '\0' && s[1] != '\0' && s[0] != ' ' &&
+           s[0] != ';') {
+        b[k++] = (unsigned char)v;
+        s += 2;
+    }
+    return k;
+}
+
+/* port/platform/test/jump_rule_cases.txt, which the package gate's test
+   (tools/test/state_legacy_gate_test.py jump_cases) reads too: v0.12.6's
+   file_LoadFile in small, a word at the start of the second of two
+   identical byte tables in a jump-table section that no symbol names.  The
+   load finds it by the section of its key and ordinal with its whole bytes,
+   else the one of its key with them, never by the window's bytes when the
+   saving build's jump tables are given; without them, by its window as
+   before.  Each case must come out as the fixture says. */
+static void test_jump(void)
+{
+    char path[512], line[1024];
+    unsigned char rel[256];
+    size_t nrel = 0;
+    unsigned sec_off = 0, sec_size = 0, word = 0, cases = 0;
+    FILE *f;
+
+    snprintf(path, sizeof path, "%s/port/platform/test/jump_rule_cases.txt", ICO_SOURCE_DIR);
+    f = fopen(path, "r");
+    CHECK(f != NULL, "jump_rule_cases.txt opens (%s)", path);
+    if (f == NULL) {
+        return;
+    }
+    memset(rel, 0, sizeof rel);
+    while (fgets(line, sizeof line, f) != NULL) {
+        if (strncmp(line, "release ", 8) == 0) {
+            unsigned at = 0;
+            int k = 0;
+            char *p;
+
+            if (sscanf(line + 8, "%u %n", &at, &k) == 1) {
+                nrel = at;
+                for (p = line + 8 + k; *p != '\0' && *p != '\n';) {
+                    nrel += jt_hex(p, rel + nrel, sizeof rel - nrel);
+                    p = strchr(p, ' ');
+                    if (p == NULL) {
+                        break;
+                    }
+                    p++;
+                }
+            }
+        } else if (strncmp(line, "jumps ", 6) == 0) {
+            sscanf(line + 6, "%u %u", &sec_off, &sec_size);
+        } else if (strncmp(line, "word ", 5) == 0) {
+            sscanf(line + 5, "%u", &word);
+        } else if (strncmp(line, "case ", 5) == 0) {
+            char *what = line + 5, *given = strchr(what, ';'), *put, *lines, *want;
+            char extra[512];
+            size_t ke = 0;
+            Pg a, b;
+            IcoXbVerdict v;
+            IcoLegacyLocal lo;
+            uint64_t stack[1];
+            void *sec;
+            size_t n = 0;
+            int k, ok, to = -1;
+            char *p;
+
+            put = given != NULL ? strchr(given + 1, ';') : NULL;
+            lines = put != NULL ? strchr(put + 1, ';') : NULL;
+            want = lines != NULL ? strchr(lines + 1, ';') : NULL;
+            CHECK(want != NULL, "a case line of five fields: %s", line);
+            if (want == NULL) {
+                continue;
+            }
+            *given++ = *put++ = *lines++ = *want++ = '\0';
+            ok = strstr(want, "ok") != NULL;
+            if (ok) {
+                to = atoi(strstr(want, "ok") + 2);
+            }
+            extra[0] = '\0';
+            for (p = lines; (p = strchr(p, ':')) != NULL; p++) {
+                char *q = p;
+                unsigned o, z;
+
+                while (q > lines && q[-1] != ' ') {
+                    q--;
+                }
+                if (sscanf(q, "%u:", &o) == 1 && p[1] == '-' && ke < sizeof extra) {
+                    /* no size given: never exact */
+                    ke += (size_t)snprintf(extra + ke, sizeof extra - ke, "%016x r " JT_KEY "\n",
+                                           JT_BASE + o);
+                } else if (sscanf(q, "%u:%u", &o, &z) == 2 && ke < sizeof extra) {
+                    ke +=
+                        (size_t)snprintf(extra + ke, sizeof extra - ke,
+                                         "%016x %016x r .rodata.f FileManager.c\n", JT_BASE + o, z);
+                }
+            }
+            if (pg_make(&a, 0x1000, 0x1100, PG_BSS, 0x13000) != 0) {
+                pg_free(&a);
+                break;
+            }
+            memcpy(a.mem + JT_BASE, rel, nrel);
+            s_pg_extra = extra;
+            k = pg_make(&b, 0x1200, 0x1300, PG_BSS + 0x400, 0x14000);
+            s_pg_extra = NULL;
+            if (k != 0) {
+                pg_free(&a);
+                pg_free(&b);
+                break;
+            }
+            for (p = put; (p = strchr(p, ':')) != NULL; p++) {
+                char *q = p;
+                unsigned o;
+
+                while (q > put && q[-1] != ' ') {
+                    q--;
+                }
+                if (sscanf(q, "%u:", &o) == 1 && o < 0x200u) {
+                    jt_hex(p + 1, b.mem + JT_BASE + o, 0x200u - o);
+                }
+            }
+            lo.off = JT_BASE + sec_off;
+            lo.size = sec_size;
+            lo.hash = xxh3_64(rel + sec_off, sec_size);
+            lo.ordinal = 0;
+            lo.key = JT_KEY;
+            stack[0] = a.lo + JT_BASE + word;
+            sec = wp_save(&a, stack, 1, NULL, 0, &n);
+            k = sec != NULL ? lc_check(sec, n, &b, &a, &lo, atoi(given) ? 1u : 0u, &v) : ICO_XB_BAD;
+            if (ok) {
+                CHECK(k == ICO_XB_OK &&
+                          pg_xlate(&v, stack[0], 1) == b.lo + JT_BASE + (unsigned)to &&
+                          v.locals == (atoi(given) ? 1u : 0u),
+                      "%s: loads, the word at %lld: %d %u %s", what,
+                      (long long)(pg_xlate(&v, stack[0], 1) - b.lo - JT_BASE), k, v.locals, v.why);
+            } else {
+                CHECK(k == ICO_XB_DATA && v.locals == 0, "%s: refused: %d %s", what, k, v.why);
+            }
+            cases++;
+            ico_xb_verdict_free(&v);
+            free(sec);
+            pg_free(&a);
+            pg_free(&b);
+        }
+    }
+    fclose(f);
+    CHECK(cases >= 8 && nrel > 0 && sec_size > 0, "the fixture's cases read (%u)", cases);
+    printf("state_name: a word in a function's jump tables found by its section (%u cases, the "
+           "gate's fixture)\n",
+           cases);
+}
+
+/* A's record of one word on fiber 1's stack, its stats out (wp_save2's) */
+static void *lc_save(const Pg *a, const uint64_t *stack, size_t *n, IcoXbStats *st)
+{
+    IcoXbProc p;
+    IcoXbRefs *r;
+    void *sec = NULL;
+
+    memset(&p, 0, sizeof p);
+    memset(st, 0, sizeof *st);
+    p.tab = a->tab;
+    wp_image(a, &p.image);
+    p.game_lo[1] = a->lo + a->bss;
+    p.game_hi[1] = p.game_lo[1] + PG_BSS_N;
+    p.any_address = 1;
+    p.judge_lo = 0x0000007400000000ull;
+    *n = 0;
+    r = ico_xb_begin(&p);
+    if (r == NULL) {
+        return NULL;
+    }
+    ico_xb_frames(r, 1);
+    ico_xb_where(r, "fiber slot 0's stack");
+    ico_xb_scan(r, stack, 8u, (uint64_t)(uintptr_t)stack, 1);
+    ico_xb_frames(r, 0);
+    CHECK(ico_xb_finish(r, &sec, n, st) == 0, "ico_xb_finish");
+    return sec;
+}
+
+/* A build that names its compiler-private objects (tools/android_syms_lines.py
+   relro's .rodata..L lines): a word inside one is saved as named data by its
+   ordinal and contents even when its name is held once; a build that
+   numbers it otherwise finds the one of its key with its bytes, two such
+   refuse it, changed bytes refuse it. */
+static void test_local_named(void)
+{
+    static const struct {
+        const char *what;
+        int b_kind; /* 0 at its ordinal, 1 numbered second, 2 two with its bytes, 3 changed */
+        int ok;
+        uint64_t to;
+        const char *why;
+    } c[] = {
+        {"at its ordinal", 0, 1, WP_RO + 0x304u + 8u, NULL},
+        {"numbered second here", 1, 1, WP_RO + 0x404u + 8u, NULL},
+        {"two of its key with its bytes", 2, 0, 0, "is in more than one place"},
+        {"its bytes changed", 3, 0, 0, "(number 1 of its name) changed"},
+    };
+
+    /* a .L object, and a function's jump tables (ICO_XB_JUMP_RULE) */
+    static const char *const nm[] = {".rodata..Lswitch.table.f", ".rodata.f"};
+    static const char *const key[] = {LC_KEY, "Packet.c:.rodata.f"};
+    size_t i, j;
+
+    for (j = 0; j < 2; j++)
+        for (i = 0; i < sizeof c / sizeof c[0]; i++) {
+            Pg a, b;
+            IcoXbVerdict v;
+            IcoXbStats st;
+            uint64_t stack[1];
+            char ea[256], eb[512];
+            void *sec;
+            size_t n = 0;
+            int k;
+
+            snprintf(ea, sizeof ea, "%016x %016x r %s Packet.c\n", LC_OLD, 24u, nm[j]);
+            s_pg_extra = ea;
+            k = pg_make(&a, 0x1000, 0x1100, PG_BSS, 0x13000);
+            s_pg_extra = NULL;
+            if (k != 0) {
+                pg_free(&a);
+                return;
+            }
+            memcpy(a.mem + LC_OLD, kLcTab, sizeof kLcTab);
+            k = snprintf(eb, sizeof eb, "%016x %016x r %s Packet.c\n", WP_RO + 0x304u, 24u, nm[j]);
+            if (c[i].b_kind == 1 || c[i].b_kind == 2) {
+                k += snprintf(eb + k, sizeof eb - (size_t)k, "%016x %016x r %s Packet.c\n",
+                              WP_RO + 0x404u, 24u, nm[j]);
+            }
+            if (c[i].b_kind == 2) {
+                snprintf(eb + k, sizeof eb - (size_t)k, "%016x %016x r %s Packet.c\n",
+                         WP_RO + 0x604u, 24u, nm[j]);
+            }
+            s_pg_extra = eb;
+            k = pg_make(&b, 0x1200, 0x1300, PG_BSS + 0x400, 0x14000);
+            s_pg_extra = NULL;
+            if (k != 0) {
+                pg_free(&a);
+                pg_free(&b);
+                return;
+            }
+            memcpy(b.mem + WP_RO + 0x304u, kLcTab, sizeof kLcTab);
+            if (c[i].b_kind == 1 || c[i].b_kind == 2) {
+                memset(b.mem + WP_RO + 0x304u, 0x11, sizeof kLcTab);
+                memcpy(b.mem + WP_RO + 0x404u, kLcTab, sizeof kLcTab);
+            }
+            if (c[i].b_kind == 2) {
+                memcpy(b.mem + WP_RO + 0x604u, kLcTab, sizeof kLcTab);
+            }
+            if (c[i].b_kind == 3) {
+                b.mem[WP_RO + 0x304u + 16u] = 0x41;
+            }
+            stack[0] = a.lo + LC_OLD + 8u;
+            sec = lc_save(&a, stack, &n, &st);
+            CHECK(sec != NULL && st.data_masked == 1 && st.left == 0,
+                  "%s %s: saved by its ordinal and contents though held once (%u by contents, %u "
+                  "left)",
+                  nm[j], c[i].what, st.data_masked, st.left);
+            k = sec != NULL ? lc_check(sec, n, &b, &a, NULL, 0, &v) : ICO_XB_BAD;
+            if (c[i].ok) {
+                CHECK(k == ICO_XB_OK && v.data_masked == 1 &&
+                          pg_xlate(&v, stack[0], 1) == b.lo + c[i].to,
+                      "%s: loads, the word at 0x%llx: %d %s", c[i].what,
+                      (unsigned long long)(pg_xlate(&v, stack[0], 1) - b.lo), k, v.why);
+            } else {
+                CHECK(k == ICO_XB_DATA && strstr(v.why, c[i].why) != NULL &&
+                          strstr(v.why, key[j]) != NULL,
+                      "%s: refused: %d %s", c[i].what, k, v.why);
+            }
+            ico_xb_verdict_free(&v);
+            free(sec);
+            pg_free(&a);
+            pg_free(&b);
+        }
+    printf("state_name: a compiler-private object and a function's jump tables named by their "
+           "ordinal and contents\n");
+}
+
 int main(void)
 {
     test_sections();
@@ -4156,6 +5267,9 @@ int main(void)
     test_pages_plain();
     test_legacy();
     test_xlate();
+    test_namesake();
+    test_namesake_cases();
+    test_legacy_judge();
     test_window_page();
     test_page_split();
     test_page_place();
@@ -4165,5 +5279,8 @@ int main(void)
     test_grown();
     test_was();
     test_literal();
+    test_local();
+    test_jump();
+    test_local_named();
     return ico_check_summary("state_name");
 }

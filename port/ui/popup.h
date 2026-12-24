@@ -16,12 +16,14 @@
 #ifndef PORT_UI_POPUP_H
 #define PORT_UI_POPUP_H
 
+#include <stdint.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 #define UI_POPUP_QUEUE 8
-#define UI_POPUP_TEXT 384
+#define UI_POPUP_TEXT 512
 
 /* The panel's sizes, in the layout grid (font.h: 640 units across the 4:3
    picture), every popup's: the title's and the
@@ -57,9 +59,23 @@ int ui_popup_vsync_hz(void);
 int ui_popup_slide_vsyncs(void);
 int ui_popup_hold_vsyncs(void);
 
-/* Queues a popup (copied; UTF-8, '\n' allowed in body); 0, or -1 when the
+/* Queues a popup (copied; UTF-8, '\n' allowed in title and body; a line
+   wider than the panel is broken, ui_popup_title_shown); 0, or -1 when the
    queue is full. */
 int ui_popup_push(const char *title, const char *body);
+/* The same held for seconds instead of UI_POPUP_HOLD_SECONDS (0 or less:
+   that, counted in vsyncs), for a body with steps to read (the notice that the processor
+   draws the pictures, port/ui/soft_notice.h). */
+int ui_popup_push_held(const char *title, const char *body, int seconds);
+/* The clock a popup of ui_popup_push_held (seconds above 0) is timed by,
+   in nanoseconds, never going back (the window's: SDL_GetTicksNS, set by
+   ui_host_init); NULL for none (the default: the tests and the headless
+   build).  With one, such a popup's slides and hold are real time from the
+   first ui_popup_vsync that shows it, whatever the rate ui_popup_vsync is
+   called at: the notice it was made for shows on devices that step the
+   game a few times a second, where 20 s of vsyncs would be minutes.  A
+   popup of ui_popup_push counts vsyncs as before. */
+void ui_popup_set_clock(uint64_t (*nowNs)(void));
 /* One vsync passed: advances the current popup. */
 void ui_popup_vsync(void);
 /* whether a popup is showing or waiting (tests) */
@@ -80,10 +96,18 @@ void ui_popup_reset(void);
 /* The current popup's panel in the layout grid (font.h) at this vsync, for
    tests: x0, y0, x1, y1; 0 when none is showing. */
 int ui_popup_panel(float rect[4]);
-/* The current popup's title (tests); "" when none is showing. */
+/* 1 when a popup with this title is showing or waiting (a notice asked for
+   again while it is still up is not queued twice). */
+int ui_popup_has_title(const char *title);
+/* The current popup's title as it was pushed (tests); "" when none is
+   showing. */
 const char *ui_popup_title(void);
-/* Its body as shown (the Japanese and Korean line breaks in), "" when none
-   is showing (tests). */
+/* Its title and its body as shown, "" when none is showing (tests): a line
+   wider than the widest a panel holds (UI_POPUP_BODY_WIDTH) is broken, the
+   Japanese and Korean text between two characters where a line may break,
+   other text at its last space that fits, at the push; a line that fits is
+   as written.  A title of several lines pushes the body down by them. */
+const char *ui_popup_title_shown(void);
 const char *ui_popup_body(void);
 
 #ifdef __cplusplus

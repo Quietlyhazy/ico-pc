@@ -1920,7 +1920,7 @@ static void test_video_effects(const char *dir)
         {
             const char *dir = getenv("TMPDIR");
             char glowLog[512], line[256];
-            int saved, fd, notUnderstood = 0;
+            int saved, fd, notUnderstood = 0, three = 0, one = 0;
             FILE *lf;
 
             snprintf(glowLog, sizeof(glowLog), "%s/ico_glow_off_%d.log", dir != NULL ? dir : "/tmp",
@@ -1935,6 +1935,14 @@ static void test_video_effects(const char *dir)
                 ico_config_reset(path, "/nonexistent/options_test.ini");
                 ico_video_reload();
                 ico_video_get(&o);
+                /* the line that names every effect that is off: on a change
+                   of the set only */
+                o.effectDepthOfField = o.effectFog = 0;
+                ico_video_set(&o);
+                ico_video_set(&o);
+                o.effectDepthOfField = o.effectFog = 1;
+                ico_video_set(&o);
+                ico_video_get(&o);
                 fflush(stderr);
                 dup2(saved, 2);
                 close(saved);
@@ -1942,12 +1950,16 @@ static void test_video_effects(const char *dir)
             lf = fopen(glowLog, "rb");
             while (lf != NULL && fgets(line, sizeof(line), lf) != NULL) {
                 notUnderstood += strstr(line, "effect_glow_mode not understood") != NULL;
+                three +=
+                    strcmp(line, "video: effects switched off: glow, depth of field, fog\n") == 0;
+                one += strcmp(line, "video: effects switched off: glow\n") == 0;
             }
             if (lf != NULL) {
                 fclose(lf);
             }
             remove(glowLog);
             CHECK(notUnderstood == 0);
+            CHECK(three == 1 && one >= 1);
         }
         CHECK(o.effectGlow == 0 && o.effectGlowSmooth == 1 &&
               ico_video_preset_rows(&o) == ICO_VIDEO_ENHANCED &&
@@ -2705,18 +2717,21 @@ static void test_video_changes_text(void)
 /* options_test DIR [SLUG]: SLUG the selected disc (config/regions.txt: pal,
    the default, jpn or kor) */
 /* [input] button_pictures: auto by default and for a word that is none of
-   the fifteen; "playstation", "xbox", "nintendo", "wii_classic",
+   the twenty; "playstation", "xbox", "nintendo", "wii_classic",
    "gamecube", "joycon", "ouya", "dreamcast", "first_xbox", "psp_vita",
-   "wii_remote", "wii_classic_pro", "n64", "xbox_one" their numbers 0..13
-   (port/ui/pad_glyphs.h's styles; a v0.12.3 or earlier word keeps its
-   number); the setter takes -1..13 (anything else auto); the store writes the run's
+   "wii_remote", "wii_classic_pro", "n64", "xbox_one", "stadia", "luna",
+   "fire", "ps4", "shield" their numbers 0..18 (port/ui/pad_glyphs.h's
+   styles; an earlier release's word keeps its number); the setter takes
+   -1..18
+   (anything else auto); the store writes the run's
    choice, which reads back after a save and a reload, for every word */
 static void test_button_pictures(const char *dir)
 {
     static const char *const names[ICO_BUTTON_PICTURES_COUNT] = {
         "playstation", "xbox",      "nintendo",   "wii_classic", "gamecube",   "joycon",
         "ouya",        "dreamcast", "first_xbox", "psp_vita",    "wii_remote", "wii_classic_pro",
-        "n64",         "xbox_one"};
+        "n64",         "xbox_one",  "stadia",     "luna",        "fire",       "ps4",
+        "shield"};
     char path[512];
     char text[96];
     FILE *f;
@@ -2775,7 +2790,9 @@ static void test_button_pictures(const char *dir)
     CHECK(ICO_BUTTON_PICTURES_WII_CLASSIC == 3 && ICO_BUTTON_PICTURES_GAMECUBE == 4 &&
           ICO_BUTTON_PICTURES_WII_REMOTE == 10 && ICO_BUTTON_PICTURES_WII_CLASSIC_PRO == 11 &&
           ICO_BUTTON_PICTURES_N64 == 12 && ICO_BUTTON_PICTURES_XBOX_ONE == 13 &&
-          ICO_BUTTON_PICTURES_COUNT == 14);
+          ICO_BUTTON_PICTURES_STADIA == 14 && ICO_BUTTON_PICTURES_LUNA == 15 &&
+          ICO_BUTTON_PICTURES_FIRE == 16 && ICO_BUTTON_PICTURES_PS4 == 17 &&
+          ICO_BUTTON_PICTURES_SHIELD == 18 && ICO_BUTTON_PICTURES_COUNT == 19);
     ico_opt_set_button_pictures(ICO_BUTTON_PICTURES_AUTO);
     CHECK(ico_opt_button_pictures_store() == 0 && ico_config_save() == 0);
     ico_config_reset(path, "/nonexistent/options_test.ini");

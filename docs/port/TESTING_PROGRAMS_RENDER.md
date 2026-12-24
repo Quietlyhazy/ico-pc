@@ -166,6 +166,24 @@ default, is tested by `vu1`, `rd_native` (`checkStripCamera`), `rd_region_stats`
   CPU model's there, so the plan's RGB is the model's). Every other case runs with
   the plan off (`rd__glow_light_force(0)` in `main`): they compare the glow's buffers with the
   model in every channel.
+  Case glow_off (`rd_blur_glow_off_test.inc`): the light sources with Options > Effects > Glow off
+  ([RENDER_POST.md](RENDER_POST.md#the-light-sources-with-the-glow-off)) at 1x, Enhanced 2x and
+  2364 x 1080, from synthetic frames. Which triangles share a pixel, on the CPU (neighbours at an
+  edge, one inside the other, crossing, a corner behind the eye, edge on). The weight against the
+  chain's own arithmetic over every level (within 7 from 33 up, 15 below); a room without a source,
+  with and without the aura: every target the frame's of a room without a flare byte for byte and no
+  command left in list 7; a flat mesh of 16, 33, 65 and 128 half behind a nearer face, one that
+  blends by As (as code 36's cut triangles do, and under another alpha test), one wholly hidden,
+  two side by side and two overlapping with the far one drawn first:
+  every SCENE texel the picture, or where the mesh is seen the picture plus the nearest mesh's
+  colour at the weight, SCENE's alpha unchanged, and no render pass more than an unmarked room takes
+  for the same meshes (the overlapping pair may); the interior within 7 levels (15 for the source of
+  16) of the frame with the glow on; the sun on the screen: its fans not drawn, the frame a room's
+  without a flare.
+  The state of a marked mesh and of its cut triangles takes `vu_source_lean_ps`, any other
+  `vu_source_ps`. Every pipeline the case made is in the start-up set, the two shaders' among them;
+  `rd_blur_glow_off_static` runs the case alone with every state in the pipeline keys
+  (`ICO_VK_FAKE_NO_DYNAMIC=1`, as on the tile-based phones), where the draws' colour mask counts.
 - `rd_fx_frame_test.c`: the frame-size sprites' plan on the CPU against `gs_math.hlsli`: the
   constant fold's channels over every blend mode, FIX, COLCLAMP, PABE and a set of RGBAQ against
   `gs_dst_channel` for every Cd and Ad, the premultiplied term through the fixed-function add and
@@ -984,7 +1002,16 @@ default, is tested by `vu1`, `rd_native` (`checkStripCamera`), `rd_region_stats`
 - `rd_debug_test.c`: `debug.c` on the host, recorded (`rd_debug`); with the game variants' bind
   (`debug_VariableInit` hands `ico_variants_bind_debug` the five switches and `debug_MenuOpen`)
   and the menu opened through that opener drawn on each of three ticks with no pad (title and bug
-  list), nothing while closed, Triangle closing it.
+  list), nothing while closed, Triangle closing it; the rows on every disc (`checkMenuRows`: 27 on
+  the European family, the USA disc's and the August 2001 preview's own 26 with Tsuresari Time Zero
+  and no Hint Start, the June 2001 demo's own 25, the separator line and Tsuresari Time Zero; Up from
+  the first row then Circle runs Tsuresari Time Zero on each disc, and on the demo the cursor steps
+  over the line both ways); the lists against the disc (`checkDiscLists`, European: ADPCM TEST
+  and Stage Select rows the disc lacks show NOT ON THIS DISC and Circle stays in the list, a NOCD_
+  row's Circle closes the menu, present rows play or enter; Stage Select's names at the host
+  record's stride; Free Camera claims the second controller each tick, Select leaves it; SE TEST
+  with no boy plays without a position; `debug_MenuIsUp` from the open to the close, with a row
+  open too); Debug Mode's switches and option file on every disc (`checkModeRows`).
 - `rd_display_change_test.c`: a display change while the game runs (`rd_display_change`, and
   `rd_display_change_gl`): a frame of VU meshes under linear filters, strips, sprites and the
   reduction; a fresh start at Original (1x), then a second start at Original with the start-up
@@ -1193,7 +1220,12 @@ default, is tested by `vu1`, `rd_native` (`checkStripCamera`), `rd_region_stats`
   frame's edges, gives 32 rows in each of the 16 columns and the left's run (`checkEdgeProbe`; on
   Vulkan and OpenGL, which copy a region of a depth to a buffer, else only on the buffer path), and
   with it off a line, if one was logged, says the border is closed.
-- `rd_gsbase_test.c`: `GsBase.c`'s host path driving a synthetic scene (`rd_gsbase`; its post
+- `rd_gsbase_test.c`: `GsBase.c`'s host path driving a synthetic scene (`rd_gsbase`; Stage
+  Setting's rows on every disc, `checkStageSettingRows`: the European family's 11, the 2001 discs'
+  own 6, a grey separator line the cursor skips and UnLock Quit, drawn as
+  `gsb_StageSettingRowLabel` lists them, UnLock Quit reading the lock file, loading the .ssb and
+  writing the lock file, Load Settings reading the .ssb alone, and Other Settings' 17 rows on the
+  USA disc ending Motion Blur, AntiLevel0, AntiLevel1 with Triangle's AntiLevel default 24; its post
   checks read SCENE back, so it draws list 11's last sprites whatever `ICO_RD_FADES_FOLD` says:
   the fold's DISPLAY is `rd_fades_fold`'s and `rd_fades_fold_ab`'s); photo mode's
   Deja vu draws the stage's sandstorm object once a frame with the vision's two nodes, gives back
@@ -1990,7 +2022,10 @@ default, is tested by `vu1`, `rd_native` (`checkStripCamera`), `rd_region_stats`
 - `diag_test.c`: the crash report (also from a worker thread under a batch's pipeline note), assert, watchdog, progress (with the heartbeat's start-up set count), start-up activity file (the batch notes), device-loss restart and loss bisect (the loss noted in the activity file, the bisect stubbed: once, before the game, never again after a start ended inside it) cases, each in a child process; the symbolizer, the report file and `ico_log_limited` (above)
 - `rd_tex_test.c`: the texture cache and `Texture.c` on synthetic TIM2 files, and a text texture
   that could not be uploaded named once in the log, the game's own textures never
-  (`textUploadLogChecks`) (`rd_tex`). `slotReloadChecks` (issue 174): a slot `tex_Init` hands the
+  (`textUploadLogChecks`) (`rd_tex`). `jun26Checks`: under the June 2001 demo's region
+  (its own `tex_setTexReg`, a PATH1 packet) a sprite after `tex_TransTexture` binds the texture
+  sent, not the one bound before (the demo's menu pictures drew as grey boxes), and no register is
+  left undecoded. `slotReloadChecks` (issue 174): a slot `tex_Init` hands the
   next stage, loaded with a picture of the same size and format, gets a new texture (one create,
   no in-place update) and the old texture keeps its texels for one frame tick and is destroyed
   after two. `threadPixels`: thirty replays handed to the renderer's own
@@ -2499,55 +2534,6 @@ default, is tested by `vu1`, `rd_native` (`checkStripCamera`), `rd_region_stats`
   `rd_sheet_bake`'s looks section), `above1x_ref.c`/`.h` (the above-1x
   kernels and the fog's formula on the CPU, written from their definitions).
 
-- `rd_draw_pattern.cmake` (`rd_draw_pattern_mali`, `rd_draw_pattern_powervr`,
-  `rd_draw_pattern_adreno`, `rd_draw_pattern_desktop`; `rd_draw_pattern.cmake`; issue 179): the
-  draw pattern gate ([TESTING.md](TESTING.md#the-draw-pattern-gate)): the fixtures of
-  `test/fixtures/lists/draw_pattern.txt` ([TESTING_FIXTURES.md](TESTING_FIXTURES.md)) once each
-  under the profile's fakes with `rd_replay_tool --stats --game-selftests`, every count of each
-  fixture's line in `test/draw_pattern/<profile>.txt` equal (the GPU draws and passes, the VU draw
-  merge's draws, GPU draws, merged and alone, code 36's pairs fused, kept apart and each reason,
-  under one pipeline already, the two-pass blend's draws drawn twice, their VU triangles and its
-  colour pass alone, the pipelines made); a change fails with each count's old and new value and
-  the sentence to update the table and name the change in the release's device checklist; a table
-  marked `ungenerated` fails with the command that writes it (the target `rd_draw_pattern_tables`,
-  `-DWRITE=1`). The path ran: the profile's fakes in each run's log, the game self-tests' line,
-  every count's line, each fixture's declared `prepass_vertices` under `mali` and `desktop`, the
-  two-pass blend's draws over the list under `mali`; SKIP without a device.
-
-- `rd_diag_notes_test.c` (`rd_diag_notes`; `rd_diag_notes.cmake`, CPU): the display line's width
-  note and the upload ring's grow words (`rd_diag_notes.c`, issue 179): the line at the start, the
-  frame's width changed alone written once more with ` (written again: the frame's width changed
-  from 512)`, later changes alone not, a change with another reason written without the words;
-  the ring's words with no ring before, made and never used, made and used (`; the 32 MB ring it
-  replaces was made 41.2 s before, last used 0.08 s before for 31 MB`), a new ring's note; short
-  buffers cut and ended.
-- `rd_ledger_test.c` (`rd_ledger`; `rd_ledger.cmake`, CPU; [SCENE_LEDGER.md](SCENE_LEDGER.md)):
-  the scene ledger's tally and text from synthetic scenes. A model left out by each reason in
-  ten ticks, twice in each, five of them between ticks: its row reads `never drawn; left out by
-  <the reason's words> in 10 ticks (5 with the cameras between ticks), 20 draws or parts` (the
-  port's tests in pictures, between ticks; the whole object's box `times`), and the header's
-  counts. A model built and never drawn nor left out reads `never drawn, no reason recorded, 1
-  mesh built`, before the drawn rows, counted in the header; carried into the next stage it reads
-  `built before the stage began` while a drawn or left out row is not carried. A drawn row reads
-  back with `sscanf` as put in (831 ticks, 1662 draws, two a tick counted as one tick). The
-  replay's half added into the game's (one row a name). The table full: 256 rows in order, five
-  names past it counted, a known name still found, stray rows and reasons ignored; a long name cut
-  to 23 bytes, no name `(no name)`. The effects line (`none`; fog's last strength, shadow
-  volumes' triangles). The text's bounds: 58 rows, 48 listed and `10 more models not listed`,
-  every line the ledger's and under 1500 bytes, a 40-byte buffer cut and ended, no buffer
-  nothing. The kept stages: the last four, oldest first, then the stage in play. The cost: a
-  draw's tally over 4 million calls under 40 ns on average or within six times a control loop of
-  the same additions in the same run. One model one row from the call sites' name sources (the
-  mesh's name cut to 23 bytes, a model pack's `<model> part 12` cut inside `part`, the box cull's
-  and the hide's whole name, for names of 10, 18 and 30 bytes); the row cache looked up only at a
-  new id or epoch. A row hidden by the game's flag reads `hidden by the game's flag (its display
-  flag off) in 3 ticks` and the header counts it apart from rows with no reason; a drawn row's
-  triangles hidden by the content table and drawn over an overlap; an unnamed `(a grid)` row of
-  the draw filter. The rows listed (issue 221): past 60 rows the game hid, a model built in the
-  stage and never drawn (10790 triangles, then one of 12) and a model left out at times are
-  listed, in that order before the hidden ones, and 15 rows counted. Textures: the counts line, the failed ones by name with why, the replaced ones
-  by name, the table bounded at 256. The cost of a busy tick (3000 draws of 300 meshes, 60 box
-  drops, 100 skips) over 2000 ticks, printed and under 250 us.
 - `rd_shape_test.c` (ctest `rd_shape`; [CRASH_LOGS.md](CRASH_LOGS.md)): the draw shape audit's pure
   part with the shapes of issue 179's start: the compaction's own test (one merged compacted draw a
   pass at 0) and its coverage line word for word with nothing play drew that it did not; the

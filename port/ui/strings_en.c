@@ -200,6 +200,7 @@ const char *const ui_strings_en[UI_STR_COUNT] = {
     [UI_STR_PAD_MISC4] = "Extra 4",
     [UI_STR_PAD_MISC5] = "Extra 5",
     [UI_STR_PAD_MISC6] = "Extra 6",
+    [UI_STR_PAD_TOUCHPAD] = "Touchpad",
     [UI_STR_PAD_LSTICK_LEFT] = "L-stick Left",
     [UI_STR_PAD_LSTICK_RIGHT] = "L-stick Right",
     [UI_STR_PAD_LSTICK_UP] = "L-stick Up",
@@ -459,9 +460,13 @@ const char *const ui_strings_en[UI_STR_COUNT] = {
         "For pack makers: saves each model part as a glTF file in models/%s/dumps in the user folder.",
     [UI_STR_OPT_REPORT_PICTURE] = "Save a picture for a bug report",
     [UI_STR_REPORT_PICTURE_NOTE] =
-        "Saves the picture on the screen 3 seconds later, with the log, as a zip in the dumps folder.",
+        "In 3 seconds, saves a picture and the log as a zip in this folder:\n%s",
     [UI_STR_REPORT_PICTURE_ARMED] = "Picture in 3 seconds",
-    [UI_STR_REPORT_PICTURE_ARMED_BODY] = "Leave the menu now.\nThe zip goes to the dumps folder.",
+    [UI_STR_REPORT_PICTURE_ARMED_BODY] = "Leave the menu now.\nThe zip goes to this folder:\n%s",
+    [UI_STR_REPORT_PICTURE_SAVED] = "Picture saved for a bug report",
+    [UI_STR_REPORT_PICTURE_SAVED_BODY] = "The files are in this folder:\n%s",
+    [UI_STR_REPORT_PICTURE_HIDDEN] =
+        "This folder is hidden. In the Files app, Ctrl + . (period) shows it.",
 #if ICO_RC_TOOLS
     [UI_STR_OPT_SHARE_REPORT] = "Share a bug report",
     [UI_STR_SHARE_REPORT_NOTE] =
@@ -563,6 +568,34 @@ const char *const ui_strings_en[UI_STR_COUNT] = {
     [UI_STR_VAL_GRAPHICS_AUTOMATIC] = "Automatic",
     [UI_STR_GRAPHICS_API_NOTE] =
         "Apply switches now; without Apply the choice is used from the next start.",
+    [UI_STR_VAL_GRAPHICS_SOFTWARE] = "processor",
+    [UI_STR_GRAPHICS_API_SOFT_NOTE] =
+        "The processor draws every picture: no graphics chip is in use, so the game is very slow.",
+    [UI_STR_SOFT_TITLE] = "The graphics chip is not in use",
+    [UI_STR_SOFT_GENERIC] = "The system is drawing every picture with the\n"
+                            "processor: no graphics driver is in use, so the\n"
+                            "game will be very slow.",
+    [UI_STR_SOFT_NO_NODE] = "ChromeOS is not giving Linux the graphics chip.\n"
+                            "1. Type chrome://flags#crostini-gpu-support in\n"
+                            "Chrome's address bar and set it to Enabled.\n"
+                            "2. Do not press the page's Restart button: it\n"
+                            "does not apply this, and Linux apps may show no\n"
+                            "window after it.\n"
+                            "3. Turn the Chromebook off and on again, then\n"
+                            "start the game again.",
+    [UI_STR_GRAPHICS_SOFT_WHY] = "Why is the game slow?",
+    [UI_STR_GRAPHICS_SOFT_WHY_NOTE] =
+        "Shows the notice from the start again: why the graphics chip is not in use and what to do.",
+    [UI_STR_SOFT_NO_GROUP] =
+        "This Chromebook's Linux has the graphics chip, but\nthe game could not use it, so it will be very slow.\nThe game found no setting that fixes this. To let it\nlook again, set Options > Graphics > Graphics API to\nAutomatic, turn the Chromebook off and on again, then\nstart the game again. That may not help. Please send\nico-pc.log from the logs folder to\ngithub.com/nathanialf/ico-pc/issues",
+    [UI_STR_SOFT_CHOSEN] =
+        "The processor is drawing every picture, so the game\nis very slow. You chose the Graphics API yourself.\nWith Automatic, the game looks for the graphics chip\nwhen it starts and says so if it cannot use it.\nSet Options > Graphics > Graphics API to Automatic,\nthen start the game again.",
+    [UI_STR_SOFT_NEXT] =
+        "The processor is drawing every picture, so the game\nis very slow. The game chooses how it draws when it\nstarts, so the next start may use the graphics chip.\nStart the game again to try it.",
+    [UI_STR_SOFT_UNKNOWN] = "Linux can reach the graphics chip, yet the\n"
+                            "system is drawing with the processor, so the game\n"
+                            "will be very slow. The cause is not known here:\n"
+                            "please send us ico-pc.log from the logs folder.",
     [UI_STR_OPT_GRAPHICS_ADAPTER] = "Graphics card",
     [UI_STR_GRAPHICS_ADAPTER_NOTE] =
         "Which graphics card draws the game. Apply switches now; without Apply the choice is used from the next start.",
@@ -892,8 +925,7 @@ const char *const ui_strings_en[UI_STR_COUNT] = {
     [UI_STR_LANG_RU_COBRA838] = "Русский (cobra838)",
     [UI_STR_LANG_PT_BR] = "Português (Brasil) (ichagas7)",
     [UI_STR_OPT_FREE_MOVEMENT] = "Free movement",
-    [UI_STR_OPT_FREE_MOVEMENT_NOTE] =
-        "Press L2 to fly Ico with the sticks: the left stick moves him, the right stick goes up and down, L3 sets him on the floor. Switches achievements off.",
+    [UI_STR_OPT_FREE_MOVEMENT_NOTE] = "Press L2 to fly Ico with the sticks: the left stick moves him, the right stick goes up and down, L3 sets him on the floor. Switches achievements off.",
     [UI_STR_REMAP_ASK_HINT] = "Ask Yorda for a hint",
     [UI_STR_DIFF] = "Difficulty",
     [UI_STR_DIFF_NOTE] =
@@ -1007,5 +1039,8 @@ const char *const ui_strings_en[UI_STR_COUNT] = {
     [UI_STR_START_BACK] = "Press Back to stop",
     [UI_STR_OPT_START_MUSIC] = ("Music while the game prepares"),
     [UI_STR_START_MUSIC_NOTE] =
-        ("Soft music while the game gets ready. Tap or click the speaker at the top right, or press any button or M, to turn it off or on."),
+        ("Music while the game gets ready. Tap or click the speaker at the top right, or press any button or M, to turn it off or on."),
+    [UI_STR_START_GUARD_TITLE] = "The game changed its graphics",
+    [UI_STR_START_GUARD_BODY] =
+        "%s did not start the last two times,\nso this start uses %s.\nYou can change it in the Options.",
 };

@@ -28,16 +28,21 @@ The menus, the game's prompts, photo mode and the touch screen buttons show
 pictures of the controller you used last: Xbox pictures for an Xbox
 controller, Nintendo pictures for a Switch Pro Controller or a pair of
 Joy-Cons, GameCube pictures for a GameCube controller, Sideways Joy-Con
-pictures for a single Joy-Con, and the PlayStation ones otherwise. With
-Xbox, Xbox One / Series, Nintendo, Ouya or First Xbox pictures the stick
-presses show as LS and RS on the touch screen's L3 and R3 buttons and in
-photo mode, and Select shows as Back (Xbox), View (Xbox One / Series),
-Minus (Nintendo, the Wii sets), L (Nintendo 64) or D (Dreamcast).
+pictures for a single Joy-Con, Stadia pictures for a Stadia controller,
+Amazon Luna pictures for a Luna controller, NVIDIA SHIELD pictures for a
+SHIELD controller, PlayStation 4 / 5 pictures
+for a PlayStation 4 or 5 controller, and the PlayStation ones otherwise.
+With Xbox, Xbox One / Series, Nintendo, Ouya, First Xbox, Amazon Luna or
+NVIDIA SHIELD pictures the stick presses show as LS and RS on the touch screen's L3 and
+R3 buttons and in photo mode, and Select shows as Back (Xbox, First Xbox, NVIDIA SHIELD, Amazon
+Fire), View (Xbox One / Series), Minus (Nintendo, the Wii sets), L
+(Nintendo 64), D (Dreamcast), Options (Stadia), the action button (Amazon
+Luna) or the touchpad (PlayStation 4 / 5).
 Options > Controls > Button pictures picks a set yourself, also the Wii
 Classic Controller, Wii Classic Controller Pro, Ouya, Dreamcast, First
-Xbox, PSP/Vita, Wii Remote + Nunchuk, Nintendo 64 and Xbox One / Series
-ones; a button a set has no picture for shows the PlayStation picture
-(the word, for L3, R3 and Select).
+Xbox, PSP/Vita, Wii Remote + Nunchuk, Nintendo 64, Xbox One / Series and
+Amazon Fire ones; a button a set has no picture for shows the PlayStation
+picture (the word, for L3, R3 and Select).
 [More about Button pictures](OPTIONS.md#controls).
 
 | PS2 button | Gamepad | Keyboard | Mouse |
@@ -49,7 +54,7 @@ ones; a button a set has no picture for shows the PlayStation picture
 | L1 / R1 (R1 calls Yorda and holds her hand; in Options > Picture they change a colour row by 10) | shoulder buttons | Tab or the ` key (left of 1) / F | middle button (R1) |
 | L2 / R2 (R2 zooms the camera in) | triggers | Z / X | |
 | L3 / R3 (press a stick in; L3 looks at Yorda with Look at Yorda on, R3 brings the camera back to Ico with Camera reset on) | press a stick in | V / B | |
-| Start / Select | start / back (or view) | Enter / Backspace | |
+| Start / Select | start / back (or view), and the touchpad on a PlayStation 4 or 5 controller | Enter / Backspace | |
 | D-pad (menus) | d-pad (hold Left or Right on a slider row in Options to keep changing it) | arrow keys | |
 | Left stick (move) | left stick | W A S D (hold Left Shift to walk) | |
 | Right stick (look) | right stick | I J K L | move the mouse |
@@ -159,7 +164,7 @@ A few more keys on a computer:
 - **Alt+Enter** switches between a window and the whole screen (the
   Borderless or Fullscreen choice you made under Window mode).
 - **F12** saves a picture of the current moment, and a zip file to attach
-  to a bug report. It also writes the game's copy of the game from about when you
+  to a bug report, and shows the folder they are in. It also writes the game's copy of the game from about when you
   entered the room, with the buttons pressed since then. See
   [When something goes wrong](TROUBLESHOOTING.md#save-a-picture-of-a-problem).
 - **Shift+F12**, in photo mode, saves the paused moment at five picture
@@ -430,6 +435,8 @@ in its own place as in the vision, never repeated across a wide screen,
 here over any place you are. During the vision itself the game already
 shows them, so Deja vu adds nothing there. The Film effect works whether or not you have
 finished the game, and it does not change the Film effect row in Options.
+The North American disc and the two 2001 previews have no Film effect of
+their own, so there Right goes from Off to Deja vu and back to Off.
 The game remembers your choice for the next time you open photo mode, and
 your saved pictures include the effect.
 

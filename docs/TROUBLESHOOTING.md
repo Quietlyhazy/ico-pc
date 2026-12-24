@@ -26,6 +26,16 @@ Each run starts the file again and keeps the one from the run before as
 `ico-pc-previous.log` in the same folder, so the log of a run that went
 wrong is still there after you start the game once more.
 
+If you start the game from a launcher (RecompLauncher, for example), the
+problem report the launcher writes for you shows only the last few lines
+of `ico-pc.log`. That is rarely enough to find the cause. Please attach
+the whole `ico-pc.log` and the newest `report-` zip from the same `logs`
+folder (the launcher's report names the folder: it is the `logs` folder
+beside the game, such as `...\ico-pc\x64\logs`). When the game closes
+with an error, the last lines of the log also say in short what went
+wrong, which graphics card and settings were in use, and the name of the
+report file.
+
 When the game closes with an error, stops responding and closes itself,
 loses the graphics card, or cannot start its graphics, it also writes a
 report file in the same `logs` folder: its name starts with `report-` and
@@ -80,10 +90,11 @@ seconds. On a phone or a handheld it can take a few minutes. The bar never
 goes back, and it fills once for the whole start (on a phone that includes
 opening the disc image and starting the game), so a part that goes slowly
 makes it move slowly for a while. The game keeps working meanwhile: leave
-it open until the bar is full. Soft music from the game plays while you
+it open until the bar is full. Music from the game plays while you
 wait; the speaker at the top right turns it off or on (tap or click it, or
-press any button or the M key), as does Options > Audio > Music while the
-game prepares. On a phone the very first start has no music and no
+press a button or the M key), as does Options > Audio > Music while the
+game prepares. It is as loud as the game (Options > Audio > Volume and
+Music volume set it), and a low gong plays when the bar at the bottom is full. On a phone the very first start has no music and no
 speaker: they come once your disc image has been set up.
 
 What happens at the first start after an update depends on the Graphics
@@ -549,8 +560,10 @@ you added, so the game stops writing the file.
 
 If something looks wrong on screen, press **F12** while it is showing. The
 game saves three files in a `dumps` folder in the folder with your saves
-([where that is](PORTABLE_MODE.md#where-your-saves-are)), all named
-`frame-` and the date and time:
+([where that is](PORTABLE_MODE.md#where-your-saves-are)) and shows the
+folder's full path on the screen. On a Chromebook that folder is hidden at
+first ([how to see it](CHROMEOS.md#find-your-saves-and-the-pictures-f12-makes)).
+The files are all named `frame-` and the date and time:
 
 - a `.zip` file with files that let the developers see exactly how that
   moment and the moment before it were drawn (and so the pictures the game
@@ -703,15 +716,42 @@ and names anything missing. OpenGL has been checked on a software renderer and s
 older Intel graphics chip, so if it fails or looks wrong, send `logs/ico-pc.log` (the lines starting `window:`
 and `rhi_gl:`) with your graphics card and driver.
 
+**The game is far too slow and says the processor is drawing.** When no
+graphics driver is in use, the system draws every picture with the
+processor (a "software renderer"), and the game runs at a few pictures a
+second. The game then shows a box when it starts, and Options > Graphics >
+Graphics API shows **(processor)** after the way of drawing. On Linux, with
+the Graphics API on Automatic, the game first passes over a Vulkan that
+draws with the processor and tries OpenGL, then OpenGL ES, keeping the
+first one on a graphics chip; only if none has one does it go back to
+Vulkan on the processor. A Graphics API you chose yourself is kept as it
+is. The fix is outside the game: install or repair the graphics driver for
+your graphics chip. On a Chromebook the box names the cause and every
+step to take; [Playing on a Chromebook](CHROMEOS.md#graphics) explains
+why. To read the box again, choose **Why is the game slow?** in Options >
+Graphics (the row is there while the processor draws). The box,
+the causes it names on a Chromebook and Automatic's search are new and
+have not been tried on a Chromebook yet: if a step does not help, tell us
+what the box said. The log's
+line that starts with `window:` and ends with `notice shown` says which
+renderer was in use, and on Linux the line that starts with
+`ico_pc: graphics device access:` says what the game found about the
+graphics device.
+
 **Vulkan crashes, freezes or draws wrongly on my phone or ARM device: try OpenGL ES.** On
-Android and Linux the game can also draw with OpenGL ES. It is never chosen for you: set
-Options > Graphics > Graphics API to OpenGL ES; where the game does not open far enough to reach
+Android and Linux the game can also draw with OpenGL ES. On Android it is never chosen for you;
+on Linux, Automatic tries it only when Vulkan and OpenGL find no graphics chip or do not start.
+To choose it yourself, set Options > Graphics > Graphics API to OpenGL ES; where the game does not open far enough to reach
 it, write `backend = "opengles"` under `[video]` in `config.toml` instead
 ([more](OPTIONS.md#choosing-the-renderer)).
 The row lists OpenGL ES only when the device can run it: OpenGL ES 3.2, or OpenGL ES 3.1 with
 the additions the game needs. The log's line that starts with `window: OpenGL ES on this device:`
 says whether it can, and when it cannot, what is missing; if the line says it cannot run, OpenGL
-ES will not help on that device. On Android, changing it restarts the game, which then asks
+ES will not help on that device. One addition has no stand-in: the one that lets the game keep
+its own depth range (the line calls it clip control). Without it, surfaces the game draws close
+behind each other would show through one another, so the game does not start with OpenGL ES
+there and Vulkan is the way to play. A handheld with a Mali-G31 graphics chip, as a player
+reported it, is such a device: it plays on Vulkan. On Android, changing it restarts the game, which then asks
 whether to keep it. The first start with OpenGL ES shows the start-up screen for a while; later
 starts reuse what it prepared. If OpenGL ES does not start, a message says so and
 the game uses Vulkan that time; the log's lines that start with `rhi_gl:` say why. On the one
@@ -946,6 +986,29 @@ also open `ico-pc.ini` in the `x64` folder with Notepad and add the line
 `backend=d3d12` at the end to always use Direct3D 12
 ([how](OPTIONS.md#choosing-the-renderer)). If you report it,
 attach the log: it shows every attempt.
+
+**The game closes right after it starts, with no message (Linux and Mac).**
+A part of the system the game uses, such as the window system, can end the
+game without a word, or a start can get stuck before the window shows. The
+log then ends with a line that says how it ended (`the run ended:` or `the
+process is ending through exit`), and the next start's log says where the
+one before stopped and shows the last lines of that run's log
+(`ico-pc-previous.log` in `logs`).
+
+On Linux only, the game also changes how it starts after such an end. When
+a start ends while the window is being opened, the next start first tries
+each window system in a small test of its own and opens the game with the
+one that works; after two such ends in a row it uses the other window
+system. When a start ends twice in a row while getting a Graphics API
+ready, the next start uses the next Graphics API and says so on the screen
+for a few seconds, that once; the starts after it keep using that Graphics
+API without the message. Choosing a Graphics API in **Options > Graphics**
+makes the game try yours again, and so does installing a new version of the
+game. Closing the game yourself while it starts, or starting it a second
+time while the first is still starting, is not counted. On Windows the game
+starts itself again as the paragraph above says; on a Mac it only writes
+the lines. You need do nothing: send the log of the start that worked, and
+the one before it, `ico-pc-previous.log`.
 
 If the game stops responding, it closes itself after a while: 30 seconds
 while it is starting, 60 seconds once it is running. Windows, Linux and
@@ -1195,6 +1258,26 @@ other one and says so in the log, on a line that starts with
 `window: video:`. If neither opens, see
 ["No display could be opened"](#error-messages) below.
 
+**A handheld without a desktop.** On a handheld whose system has no desktop
+and no windows (the game draws straight to the screen), the game opens over
+the whole screen at the screen's own size, whatever Window mode is set to.
+Options > Display > Window mode shows Fullscreen there and cannot be changed,
+and your settings file is left as it is. A `window_mode = "fullscreen"`
+line under `[video]` in `config.toml` is not needed there and does no harm
+(a player reported this on a handheld with a 640 by 480 screen, where Vulkan
+cannot draw into a window of any other size). The log says what the game did
+on a line that starts with `window: the video driver`.
+
+**A slow picture on a small handheld.** On the handheld that player reported
+(an RK3326 chip with Mali-G31 graphics, 1 GB of memory) the game keeps its
+speed and its sound, and the picture came at 8 to 10 pictures a second with the
+default effects: the graphics chip was busy 150 to 230 thousandths of a second
+with each picture, over a third of it the Effects page's motion blur, screen
+softening and fog (the first two cost the same in every room). Turning the
+effects off in Options gave that player a steady 10 pictures a second. If you play on one, please send the log
+(`logs/ico-pc.log`): its lines starting with `window: perf ranked` say where
+the time goes.
+
 While the game runs, it asks your desktop not to lock the screen or put the
 computer to sleep. If the computer still goes to sleep while you play with a
 controller, send the log with your report (it says which display system the
@@ -1204,8 +1287,9 @@ game uses).
 
 The game runs in ChromeOS's Linux development environment, from the
 `-linux.tar.gz` download. Setting it up, the Linux version it needs, the
-graphics, controllers and what to send us are in
-[Playing on a Chromebook](CHROMEOS.md).
+graphics (and what to do when the processor draws every picture),
+controllers, the game's name and icon on the shelf, and what to send us
+are in [Playing on a Chromebook](CHROMEOS.md).
 
 ## Steam Deck
 

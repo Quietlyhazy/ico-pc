@@ -17,6 +17,11 @@ target_sources(ico_platform PRIVATE
     diag_bisect.c
     diag_log_limit.c
     diag_os.c
+    end_watch.c
+    gpu_reach.c
+    card_route.c
+    card_bridge.c
+    gles_library.c
     exit_bus.c
     exit_info.c
     fiber.c
@@ -65,6 +70,7 @@ target_sources(ico_platform PRIVATE
     robust_persist.c
     sched.c
     stall_coincide.c
+    start_guard.c
     startup_retry.c
     state_check.c
     state_file.c
@@ -82,6 +88,7 @@ target_sources(ico_platform PRIVATE
     vm_reserve.c
     vmstat_read.c
     vsync_hooks.c
+    win_bridge.c
     window_lifecycle.c
     window_scene.c)
 # diag_host.c's heartbeat and watchdog thread (pthreads on POSIX).
@@ -215,7 +222,9 @@ endif()
 # statics of one name in two files) into a build where each moved; a text
 # twice or missing there, a code word no unit holds (its listed line), a
 # window longer than the record's pool, version 2 records, a GNU ld map's
-# output sections
+# output sections; a word inside a compiler-private switch table found by the
+# object alone (ICO_XB_LOCAL_RULE: by its key and ordinal or its bytes,
+# refused changed, gone or twice)
 # state_frames: a paused fiber's frames from its saved bytes (state_frames.c):
 # hand-made arm64 functions laid out as a bird thread's chain unwound to
 # minicoro's start (a tail call that leaves no frame, two functions of one
@@ -319,6 +328,11 @@ if(UNIX)
     # pace_rate's speed on the glass: sqrt
     target_link_libraries(pace_rate_test PRIVATE m)
 endif()
+# state_name's jump-table cases are the package gate's too (test/jump_rule_cases.txt)
+target_compile_definitions(state_name_test PRIVATE ICO_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+# state_name's test_legacy_judge: the package's check of a release's states
+# (state_legacy_judge.c, not in the game: the probe and this test only)
+target_sources(state_name_test PRIVATE state_legacy_judge.c)
 # diag_test's own link map beside it: its crash cases check the symbol
 # lines against it, as a player's ico_pc.map is read beside ico_pc
 if(NOT APPLE AND NOT WIN32)
@@ -341,7 +355,9 @@ endif()
 # every function its symbol file cuts hashed, the format 3 records' tables
 # (their code hashes alone) too; the index's
 # lookup (a release, an rc, another platform, an unknown commit, no index), a
-# missing and a cut file; the source tree's folder, no game
+# missing and a cut file; the merged strings lines and the compiler-private
+# objects (locals.z: v0.12.6's 488, none in an older table, a cut one
+# refused); the source tree's folder, no game
 add_executable(state_legacy_test test/state_legacy_test.c)
 target_include_directories(state_legacy_test PRIVATE "${ICO_COMPAT_DIR}")
 target_compile_options(state_legacy_test PRIVATE ${ICO_SEMANTIC_OPTIONS} ${ICO_PORT_WARNINGS})
@@ -487,6 +503,87 @@ if(UNIX)
     if(ICO_RUN_TESTS)
         add_test(NAME desktop_entry COMMAND desktop_entry_test "${CMAKE_CURRENT_BINARY_DIR}")
     endif()
+endif()
+
+# The ends no other handler names (end_watch.c, issue 243): an exit() after a
+# library's words on stderr, an exit the game called its own, each newly
+# covered signal and SDL's hand-over of SIGINT and SIGTERM, each in a child
+# process writing under the build folder (Linux, macOS; the words elsewhere)
+add_executable(end_watch_test test/end_watch_test.c end_watch.c)
+target_compile_options(end_watch_test PRIVATE ${ICO_SEMANTIC_OPTIONS} ${ICO_PORT_WARNINGS})
+target_include_directories(end_watch_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+if(ICO_RUN_TESTS)
+    add_test(NAME end_watch COMMAND end_watch_test "${CMAKE_CURRENT_BINARY_DIR}")
+endif()
+
+# Starts that end before their first picture (start_guard.c, issue 243):
+# where a start ended, the counts file, the display order (ChromeOS's own,
+# the probes, two ends), the next Graphics API; fake facts only
+add_executable(start_guard_test test/start_guard_test.c start_guard.c win_bridge.c)
+target_compile_options(start_guard_test PRIVATE ${ICO_SEMANTIC_OPTIONS} ${ICO_PORT_WARNINGS})
+target_include_directories(start_guard_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+if(ICO_RUN_TESTS)
+    add_test(NAME start_guard COMMAND start_guard_test)
+endif()
+
+# The graphics device's access (gpu_access_linux.c, issue 243): each case
+# over fake roots under the build folder with fake system calls (Linux)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT ANDROID)
+    add_executable(gpu_access_linux_test test/gpu_access_linux_test.c gpu_access_linux.c)
+    target_compile_options(gpu_access_linux_test PRIVATE ${ICO_SEMANTIC_OPTIONS}
+                           ${ICO_PORT_WARNINGS})
+    if(ICO_RUN_TESTS)
+        add_test(NAME gpu_access_linux
+                 COMMAND gpu_access_linux_test "${CMAKE_CURRENT_BINARY_DIR}")
+    endif()
+endif()
+
+# The notice of a start the processor draws (window_soft.c, issue 243), from
+# a fake root's facts and a faked Graphics API choice through the route's
+# decision (card_route_host.c) to its words; no child process and no display
+# (Linux)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT ANDROID)
+    add_executable(window_soft_test test/window_soft_test.c test/window_switch_fakes.c window_soft.c
+                                    window_switch.c gl_switch_rule.c card_route_host.c
+                                    card_route.c gpu_reach.c ../ui/soft_notice.c
+                                    ../ui/strings_en.c)
+    target_include_directories(window_soft_test PRIVATE test/fake_sdl ../config ../rhi ../ui ../diagnose
+                                                        ../input ../render ../game ../audio)
+    target_compile_definitions(window_soft_test
+        PRIVATE "CARD_ROUTE_DRI=\"window_soft_root/dev/dri\"")
+    target_compile_options(window_soft_test PRIVATE ${ICO_SEMANTIC_OPTIONS} ${ICO_PORT_WARNINGS})
+    if(ICO_RUN_TESTS)
+        add_test(NAME window_soft COMMAND window_soft_test "${CMAKE_CURRENT_BINARY_DIR}")
+    endif()
+endif()
+
+# ChromeOS's window service asked before SDL's video start, and the game's
+# own window bridge (win_bridge.c, issue 243): the decision over made-up
+# facts, the words, the probes against servers the test starts, and the
+# child's start, stop, collection and files with fake bridge programs (the
+# test itself under another name); no display, no sommelier; it writes
+# under the build folder
+add_executable(win_bridge_test test/win_bridge_test.c win_bridge.c)
+target_compile_options(win_bridge_test PRIVATE ${ICO_SEMANTIC_OPTIONS} ${ICO_PORT_WARNINGS})
+if(ICO_RUN_TESTS)
+    add_test(NAME win_bridge COMMAND win_bridge_test "${CMAKE_CURRENT_BINARY_DIR}")
+endif()
+
+# The game's way to the graphics chip on ChromeOS's Linux (card_route.c,
+# card_bridge.c, issue 243): the plan, the judgement, the log's lines and
+# the kept verdict over made-up facts, and the bridge process with fake
+# bridge programs (the test itself under other names): its arguments, its
+# ends and its collection; no display, no sommelier; it writes under the
+# build folder
+add_executable(card_route_test test/card_route_test.c card_route.c card_bridge.c gpu_reach.c)
+target_compile_options(card_route_test PRIVATE ${ICO_SEMANTIC_OPTIONS} ${ICO_PORT_WARNINGS})
+# The OpenGL ES library's choice (gles_library.c) over made-up systems
+add_executable(gles_library_test test/gles_library_test.c gles_library.c)
+target_compile_options(gles_library_test PRIVATE ${ICO_SEMANTIC_OPTIONS} ${ICO_PORT_WARNINGS})
+target_link_libraries(gles_library_test PRIVATE ${CMAKE_DL_LIBS})
+if(ICO_RUN_TESTS)
+    add_test(NAME card_route COMMAND card_route_test "${CMAKE_CURRENT_BINARY_DIR}")
+    add_test(NAME gles_library COMMAND gles_library_test)
 endif()
 
 # The bug report's zip (report.c): the stored loss dump deflated into it,

@@ -328,6 +328,38 @@ if(ICO_RUN_TESTS)
     endforeach()
 endif()
 
+# motion_viewer_test: the Debug menu's Motion Viewer
+# (ico2/sugipon/src/motionViewer.c) over the game's allocator
+# (fumi/ios/memory.c, over the EE RAM arena) and the menu's gate
+# (debug_menu_gate.c), all compiled in; the motion code, the objects, the list
+# window and the drawing stubbed, the orient rows the test's own.  On every
+# disc's object rows: the tool chosen while an area loads waits, opens, and
+# Circle on an object, a motion and an orient row builds the orient list in a
+# block that holds the host's rows (the PS2's n * 8 bytes held half of them:
+# the list ran over the next block header and the game's next allocation
+# stopped at the allocator's check 598), so the game's next allocations and
+# the frees pass; lists of 0, 1, 2 and 69 rows; an area change with the list
+# up, after which the viewer starts over without freeing into the new area's
+# memory; the allocator's line at check 598.  CPU only, under a second.
+ico_include_dirs(common _ico_mviewer_incs)
+add_executable(motion_viewer_test test/motion_viewer_test.c debug_menu_gate.c
+    "${CMAKE_SOURCE_DIR}/ico2/sugipon/src/motionViewer.c"
+    "${CMAKE_SOURCE_DIR}/ico2/fumi/ios/memory.c")
+target_include_directories(motion_viewer_test PRIVATE ${_ico_mviewer_incs}
+                           "${CMAKE_SOURCE_DIR}/port/include" "${CMAKE_SOURCE_DIR}/port/platform")
+target_compile_definitions(motion_viewer_test PRIVATE ${ICO_GAME_DEFINITIONS})
+# __FILE__ as the game spells it (src/motionViewer.c): the allocator's line
+# names a block by its allocating file's first 11 characters
+target_compile_options(motion_viewer_test PRIVATE ${ICO_SEMANTIC_OPTIONS}
+                       ${ICO_GAME_LAYOUT_OPTIONS} ${ICO_GAME_WARNINGS}
+                       "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/ico2/sugipon/="
+                       "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/ico2/fumi/="
+                       -Wno-strict-prototypes)
+target_link_libraries(motion_viewer_test PRIVATE ico_region ico_platform)
+if(ICO_RUN_TESTS)
+    add_test(NAME motion_viewer COMMAND motion_viewer_test "${CMAKE_CURRENT_BINARY_DIR}")
+endif()
+
 # Yorda trips (port/game/yorda_trip.h): the rule (yorda_trip.c, through
 # ico_options), the game's side (yorda_trip_live.c) and the motion reader
 # (yorda_trip_source.c) compiled in, the game, the disc and its pack index
@@ -952,6 +984,17 @@ if(TARGET ico_pc)
                            ${ICO_GAME_LAYOUT_OPTIONS} ${ICO_PORT_WARNINGS} -Wno-strict-prototypes
                            -iquote "${CMAKE_SOURCE_DIR}/port/ui")
     target_sources(ico_pc PRIVATE $<TARGET_OBJECTS:ico_unused_live>)
+    # the Debug menu's lists checked against DATA.DF's directory (debug.c's
+    # ADPCM TEST and Stage Select): the game's tables and port/data df_pack.h;
+    # its tools held while an area loads (debug_menu_gate.c)
+    add_library(ico_debug_menu_live OBJECT debug_menu_live.c debug_menu_gate.c)
+    target_include_directories(ico_debug_menu_live PRIVATE "${_ico_gs_include}"
+                               "${CMAKE_CURRENT_SOURCE_DIR}" ${_ico_gs_game_incs}
+                               $<TARGET_PROPERTY:ico_port_data,INTERFACE_INCLUDE_DIRECTORIES>)
+    target_compile_definitions(ico_debug_menu_live PRIVATE ${ICO_GAME_DEFINITIONS})
+    target_compile_options(ico_debug_menu_live PRIVATE ${ICO_SEMANTIC_OPTIONS}
+                           ${ICO_GAME_LAYOUT_OPTIONS} ${ICO_PORT_WARNINGS} -Wno-strict-prototypes)
+    target_sources(ico_pc PRIVATE $<TARGET_OBJECTS:ico_debug_menu_live>)
     # Load on a save state that cannot resume where it was saved: the game's
     # side (state_checkpoint_live.c), the checkpoint put in through the
     # game's own load at a Main tick's end (port/save/state_checkpoint.h

@@ -5,6 +5,7 @@
 #include "main.h"
 #include "GobjProc.h"
 #include "gamesys.h"
+#include <stdio.h>
 
 /* .sdata, the "object target" menu's state: a word nothing reads, the camera target
    to restore on cancel, the object being targeted, the camera mask saved from
@@ -43,6 +44,15 @@ int debug_TargetGObj(int reset)
     }
     ret = debug_SelectCsvWindowVal("object target", 10, 60, 10, n, &targetGObjIdx,
                                    (int (*)(int, int))debug_TargetGObj_Func, 0);
+    /* PC port: no object at the cursor (the camera's target in no slot, the
+       table emptied by a stage switch, or a slot with no object): the tool
+       closes, the PS2 read the word before the table, or address 0, as an
+       object */
+    if (targetGObjIdx < 0 || targetGObjIdx >= n || GetGObjP(targetGObjIdx) == 0) {
+        fprintf(stderr, "debug: Target Object: no object %d of %d; closed\n", targetGObjIdx, n);
+        targetGObj = 0;
+        return -1;
+    }
     if (targetGObj != GetGObjP(targetGObjIdx)) {
         CameraSetMode(2);
         CameraChangeTargetParallel(targetGObj, GetGObjP(targetGObjIdx));

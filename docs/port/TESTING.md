@@ -1290,6 +1290,24 @@ the host's compilers make), `state_carry_image` (the loader mirror against
 `ico_state_image_range`) and `state_carry_xbuild` (two real links of one program carrying a state
 both ways); [TESTING_PROGRAMS.md](TESTING_PROGRAMS.md#portplatformtest) says what each holds.
 
+`tools/state_carry_check.py legacy` judges every release's states the tables cover against a
+library with the load's own code, a count line per release (the package runs it on the signed APK after `apkcheck`;
+[port/state_legacy/README.md](../../port/state_legacy/README.md) says what it judges). By hand:
+
+```
+python3 -I tools/state_carry_check.py legacy --binary dist/stage/android/libmain.so \
+    --syms dist/stage/android/libmain.syms.gz --workdir build-host/tmp/legacy \
+    [--apk dist/ico-pc-<label>-android.apk] [--probe <build>/port/platform/state_carry_probe | --cc gcc]
+```
+
+Without `--apk` it reads the repository's `port/state_legacy`; `--name <table>` judges that table
+alone. It exits 1 on a release table the load cannot read, a refusal of the last release's states
+neither `not_held.txt` proves nor `code_changes.txt` records, or an earlier release's refused start
+its game data holds (every one of its states) that `code_changes.txt` does not record; an earlier
+release's other refusals are listed. `state_name`'s `test_legacy_judge` covers the same code
+(`port/platform/state_legacy_judge.c`) on a synthetic table, an earlier release's namesakes file
+included.
+
 `android_syms_layout_rows` (`tools/test/android_syms_layout_rows_test.py`, no build) covers the
 Windows layout gate's cause line and the start pad
 ([PLATFORM.md](PLATFORM.md#game-data-ranges)). It reads `port/state_legacy/layout-windows-x64.txt`
@@ -1376,8 +1394,9 @@ Arimo's ranges `tools/subset_font_arimo.py` (`font_subset_arimo`). A gameplay op
 - The start-up screen (`port/platform/start_screen.c`, its drawers, the letters, the music, the
   first-start lines): `start_screen`, `start_screen_present`, `start_symbol_draw`, `start_letters`
   (and `start_letters_disc_<disc>` with the images), `start_lettering`, `early_disc`, `start_music`
-  and, in a window build, `start_music_host`; `rd_start_frame` when the frame the renderer is made
-  at changes ([PLATFORM.md](PLATFORM.md#the-start-up-screen),
+  and, in a window build, `start_music_host` (also for the change session in
+  `port/platform/window_switch.c`); `rd_start_frame` when
+  the frame the renderer is made at changes ([PLATFORM.md](PLATFORM.md#the-start-up-screen),
   [AUDIO.md](AUDIO.md#the-start-up-screens-music)).
 - A change to these documents: `docs_check`.
 - A change to a test list, a test script or a test's registration: `test_paths_check` (no path outside
@@ -1808,3 +1827,11 @@ sequence:
    or wait). Before the first release with changed workflows, `release_assets.py rehearse` runs
    the same path on main against a throwaway draft and deletes it
    ([../BUILDING.md](../BUILDING.md#packages)).
+7. **After the release: the Android state tables.** The release's own table is added
+   (`tools/state_legacy_table.py build --record 3` from the package's staged library and link
+   map), and the table that was the newest until then is built again with `build --hashes-only`
+   (it drops its symbol file for its namesakes file) and keeps its `taken.z` (`taken --apk` from
+   its APK when the rebuild dropped it). The `state_legacy_tables` ctest
+   (`state_legacy_table.py check`) fails while the second half is forgotten: only the newest
+   release's table may hold a symbol file. The whole procedure:
+   [`port/state_legacy/README.md`](../../port/state_legacy/README.md).

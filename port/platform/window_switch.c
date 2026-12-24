@@ -7,7 +7,12 @@
  * makes the rest again as the game draws (its textures from the game's
  * memory, its meshes from the packets); the glow and the blur trail start
  * again, as after a resume, and the pipelines come from the backend's
- * cache or are compiled.  The audio is not touched.  Nothing is written:
+ * cache or are compiled.  The game's sound is paused for the switch and the
+ * start-up screen's sound plays over "Changing the graphics" in its place
+ * (start_music_host.h start_music_host_change_begin, _end: the sound the
+ * player chose, silent when it is turned off), then the game's sound goes
+ * on where it stopped; the same for a switch back and for the renderer made
+ * again in place.  Nothing is written:
  * the page writes [video] backend and [video] adapter when the player keeps
  * the choice.  The card goes to the backend as rhi_set_adapter_wanted
  * before the renderer is made again; the page's card names are installed
@@ -25,6 +30,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "card_route_host.h"
 #include "config.h" /* [dev] backend_switch_test */
 #include "diag_host.h"
 #include "font.h" /* ui_font_forget_textures */
@@ -34,9 +40,13 @@
 #include "photo_mode.h"
 #include "rd.h"
 #include "rhi.h"
+#include "rhi_start_note.h" /* rhi_soft_device (issue 243) */
 #include "settings.h"
+#include "start_music_host.h"   /* the start-up music over the change */
 #include "window_gfx_restart.h" /* Android's switch by a restart, the OpenGL ES probe */
+#include "window_soft.h"        /* the notice again (issue 243) */
 #include "window_switch.h"
+#include "start_guard.h"
 #if ICO_DIAG179
 #include "window_diag179.h" /* issue 179's test build: its settings before rd_init */
 #endif
@@ -228,10 +238,14 @@ static const char *refusal(const char *name)
     return ico_gl_switch_refusal(name, ico_window_switch_running(), rhi_left_in_driver(NULL, NULL));
 }
 
+static int switchReopen(const char *name, const char *adapter, int trial, const char *old,
+                        const char *oldWanted, char *box, size_t boxSize);
+
 int ico_window_switch_backend(const char *name, const char *adapter, int trial)
 {
-    char old[16], oldWanted[256];
+    char old[16], oldWanted[256], box[640];
     const char *why = refusal(name);
+    int r;
 
     snprintf(old, sizeof(old), "%s", ico_window_switch_running());
     snprintf(oldWanted, sizeof(oldWanted), "%s", rhi_adapter_wanted());
@@ -254,6 +268,25 @@ int ico_window_switch_backend(const char *name, const char *adapter, int trial)
                 name, old, name);
         return -2;
     }
+    /* the game's sound paused, the start-up music over the change, for the
+       whole switch (a switch back included); resumed before a box shows */
+    box[0] = '\0';
+    start_music_host_change_begin();
+    r = switchReopen(name, adapter, trial, old, oldWanted, box, sizeof(box));
+    start_music_host_change_end();
+    if (box[0] != '\0') {
+        ico_diag_watchdog_pause(1);
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, "ICO PC", box, NULL);
+        ico_diag_watchdog_pause(0);
+    }
+    return r;
+}
+
+/* the switch itself (ico_window_switch_backend): the renderer made again on
+   name, else back on old; a box's text for the player in box ("" none) */
+static int switchReopen(const char *name, const char *adapter, int trial, const char *old,
+                        const char *oldWanted, char *box, size_t boxSize)
+{
     s_stalled[0] = '\0';
     /* each step's line goes to the log at once (diag_host.h ico_diag_step;
        the rest of the switch's lines sit in stderr's buffer on Windows
@@ -275,6 +308,9 @@ int ico_window_switch_backend(const char *name, const char *adapter, int trial)
     if (ico_window_reopen(name, trial ? true : explicitFor(name))) {
         rd_resume_frame();
         installAdapters();
+        /* the new API's driver may have added exception handlers
+           (diag_host.h) */
+        ico_diag_last_handler_again("after the Graphics API switch");
         return 0;
     }
     if (strcmp(name, old) == 0) {
@@ -296,13 +332,12 @@ int ico_window_switch_backend(const char *name, const char *adapter, int trial)
     if (ico_window_reopen(old, trial ? explicitFor(old) : true)) {
         rd_resume_frame();
         installAdapters();
+        ico_diag_last_handler_again("after the Graphics API switch went back");
         if (s_stalled[0] != '\0') {
             /* the driver stalled in a compile (rc2: NVIDIA's GLSL compiler
                on sprite_aa1_ps): the player is told, and the switch is
                back where it was; the box's time is not a hang */
-            char text[640];
-
-            snprintf(text, sizeof(text),
+            snprintf(box, boxSize,
                      "%s could not start: the graphics driver stalled compiling %s (no answer "
                      "in %.0f s).\n\nThe game went back to %s. The log in the logs folder "
                      "says more.",
@@ -315,10 +350,7 @@ int ico_window_switch_backend(const char *name, const char *adapter, int trial)
                 /* the switch test's run (gl_compile_hold.cmake): no one to
                    close a box; its own lines say how the switch went */
                 fprintf(stderr, "window: backend switch test: the box not shown\n");
-            } else {
-                ico_diag_watchdog_pause(1);
-                SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, "ICO PC", text, NULL);
-                ico_diag_watchdog_pause(0);
+                box[0] = '\0';
             }
         }
         return -1;
@@ -507,6 +539,7 @@ int ico_window_switch_pump(void)
         if (backendChanged || !adapterChanged) {
             fprintf(stderr, "window: Graphics API %s applied from the menu (was %s), %.1f s\n",
                     want, old, secs);
+            start_guard_forget_renderer(); /* issue 243: a passed-over API tried again */
         }
         if (adapterChanged) {
             fprintf(stderr, "window: Graphics card %s applied from the menu (was %s), %.1f s\n",
@@ -520,6 +553,12 @@ int ico_window_switch_pump(void)
             fprintf(stderr, "window: Graphics card %s restored (%s), %.1f s\n", rhi_adapter_name(),
                     how, secs);
         }
+    }
+    if (r == 0) {
+        /* ChromeOS's Linux on the game's own way to the graphics chip: the
+           line with the renderer that is up now, after Apply and after a
+           revert alike (card_route.h) */
+        card_route_renderer_up(want, rhi_adapter_name());
     }
     s_sw.secs = secs;
     s_sw.result = r == 0    ? UI_GFX_SWITCH_DONE
@@ -691,6 +730,12 @@ static const char *hostAutomatic(void)
     return s_start.automatic[0] != '\0' ? s_start.automatic : NULL;
 }
 
+/* the renderer running draws with the processor (issue 243) */
+static int hostSoftware(void)
+{
+    return rhi_soft_device() ? 1 : 0;
+}
+
 void ico_window_switch_install(void)
 {
     UiGraphicsHost h;
@@ -703,14 +748,29 @@ void ico_window_switch_install(void)
     h.kept = hostKept;
     h.automatic = hostAutomatic;
     h.runningAdapter = hostRunningAdapter;
+    h.software = hostSoftware;
+    h.softNotice = window_soft_again;
     ui_settings_set_graphics_host(&h);
     installAdapters();
+}
+
+/* a start-up check begun or ended, or a picture inside one (rd.h
+   rd_set_check_progress_fn): the switch's watch moves (issue 248: on a
+   processor-drawn device the checks under the fog self-test's step line
+   ran past the watch's 60 s, each one moving) */
+static void checkProgress(int what, const char *name)
+{
+    ico_diag_switch_check(what == RD_CHECK_PROGRESS_BEGIN ? ICO_DIAG_CHECK_BEGIN
+                          : what == RD_CHECK_PROGRESS_END ? ICO_DIAG_CHECK_END
+                                                          : ICO_DIAG_CHECK_PICTURE,
+                          name);
 }
 
 /* the wait hooks (rhi.h RhiWaitHooks) for a start of the renderer name,
    handed to its rhi_init: the compile wait's limit is the GPU hang limit,
    on OpenGL ES at least ICO_GLES_COMPILE_WALL_S (gl_switch_rule.h; logged
-   when it differs) */
+   when it differs), and the start-up checks' progress hook (rd.h
+   rd_set_check_progress_fn) */
 static void waitLimitFor(const char *name)
 {
     const double hang = ico_diag_gpu_hang_limit();
@@ -724,6 +784,7 @@ static void waitLimitFor(const char *name)
     h.moved = waitMoved;
     h.limitNs = limit > 0.0 ? (uint64_t)(limit * 1e9) : 0u;
     rhi_set_wait_hooks(&h);
+    rd_set_check_progress_fn(checkProgress);
     if (limit != hang) {
         fprintf(stderr,
                 "window: %s: a shader compile is given up after %.0f s without progress (the GPU "

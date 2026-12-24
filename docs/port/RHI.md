@@ -53,6 +53,7 @@ window paces and presents is [DISPLAY.md](DISPLAY.md).
 | `port/rhi/gl/gl_loader.h`, `gl_loader.c` | the OpenGL entry points, fetched through `SDL_GL_GetProcAddress` |
 | `port/rhi/gl/gl_device.c` | the context, the version and extension checks, the debug output, limits, frames, timestamps, the stats entry points |
 | `port/rhi/gl/gl_compile.c` | the shader compiles: the compile thread with a context of the device's share group, the window's pump between the waits, the limit and the abandoned compile, the parallel-compile poll |
+| `port/rhi/gl/gl_current.h`, `gl_current.c` | how a compile thread's context goes current: without a surface only for an EGL context that allows it, apart from GL and SDL for its test |
 | `port/rhi/gl/gl_start_screen.c` | the progress screen while the start-up shaders compile: scissored clears of the window's framebuffer, no shader, its block letters |
 | `port/rhi/gl/gl_sync_wait.h`, `gl_sync_wait.c` | the fence wait held to a limit in slices, apart from GL for its test |
 | `port/rhi/gl/gl_resource.c` | buffers, textures, samplers, separable programs, bind group layouts and bind groups, deferred deletes, readback |
@@ -195,7 +196,7 @@ and 4 samples: `VkRenderingAttachmentInfo.resolveMode` AVERAGE, `VK_IMAGE_USAGE_
 in lazily allocated memory where the device has it (`vk_resource.c`); the VkRenderPass path (no
 resolve attachments), OpenGL, Direct3D 11 and 12 say false (the caller asks for neither there).
 `RhiLimits.standardSampleLocations` is Vulkan's `standardSampleLocations`. Used by the lamps'
-`lowresms` alone ([RENDER_POST.md](RENDER_POST.md#the-lamps-glow-for-less)); the scene's MSAA is
+`lowresms` alone ([RENDER_LAMPS.md](RENDER_LAMPS.md#the-lamps-glow-for-less)); the scene's MSAA is
 unchanged. STORAGE and
 INPUT_ATTACHMENT usages exist for the destination read and the [local read](#local-read).
 `rhi_buffer_note_written(b, hi)` tells the backend that the CPU wrote nothing at or past byte `hi`

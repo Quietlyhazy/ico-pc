@@ -46,6 +46,7 @@ commands and [replays](ARCHITECTURE.md#terms) them on the [RHI](ARCHITECTURE.md#
 | `port/render/rd_fades_fold.c` | the fades fold: list 11's last full-frame lerp sprites applied by the reduction ([The fades fold](RENDER_POST.md#the-fades-fold)) |
 | `port/render/rd_glow_fold.c` | the glow's mask computed in the reduction that reads it: WORK2's fill and mask not drawn ([The glow's mask in its reduction](RENDER_POST.md#the-glows-mask-in-its-reduction)) |
 | `port/render/rd_glow_light.c` | the glow's light plan at every scale ([RENDER_POST.md](RENDER_POST.md#the-glow-where-it-adds-light)) |
+| `port/render/rd_glow_source.c` | the marked light sources' own light with Glow off ([RENDER_POST.md](RENDER_POST.md#the-light-sources-with-the-glow-off)) |
 | `port/render/rd_content_hide.c` | the content table: stage faces the native frame must not show |
 | `port/render/rd_content_extend.c` | the content table's sheets: stage overlays continued to the frame's edges |
 | `port/render/rd_content_chain.c`, `rd_chain.h` | the chains drawn at their links' size |
@@ -61,7 +62,7 @@ commands and [replays](ARCHITECTURE.md#terms) them on the [RHI](ARCHITECTURE.md#
 | `port/render/rd_fastps.h`, `rd_fastps.c`, `rd_fastps_run.c`, `rd_fastps_selftest.c` | the fast pixel build: on a device without dual-source blending, a vu_ps pass whose DrawCB is the boat's form takes `vu_ps_nodual_fast` (that form's words held as constants), self-tested, marked and timed in play ([PIPELINES.md](PIPELINES.md#the-fast-pixel-build); `rd_fastps`, `rd_fastps_ab`) |
 | `port/render/rd_onepass.h`, `rd_onepass.c`, `rd_onepass_run.c`, `rd_onepass_selftest.c` | the one-pass blend: on a Vulkan device without dual-source blending, a LERP As pair the CPU proves (alpha at most 128, no FBA or PABE) drawn once, its colour pass writing A through the blend constant, the pairs outside code 36 whose every corner reaches the rasteriser at w = 1 used only where the start-up device check's arm A matched today's two passes byte for byte (the code 36 class drawn apart is measured, never used) ([PIPELINES.md](PIPELINES.md#the-one-pass-blend)) |
 | `port/render/rd_nodiscard.h`, `rd_nodiscard.c`, `rd_nodiscard_run.c`, `rd_nodiscard_selftest.c` | the discard-free twins: on a device without dual-source blending, a VU pass none of the *_nodual build's discards can fire for (proved on the CPU for clip mode none; for the camera rule's passes only where the start-up clipper check measured clean) draws through `vu_ps_nodual_nd` / `vu_texa_ps_nodual_nd` (no discard), its pipeline made in the background, behind a start-up self-test, the install's mark (`port/platform/nodiscard_mark.c`) and the in-play judge (`rd_nodiscard_test`, `rd_nodiscard_ab`, `rd_nodiscard_ab_gl`, `rd_nodiscard_clean`, `rd_vuprepass_selftest_nodiscard*`; [The discard-free twins](PIPELINES.md#the-discard-free-twins)) |
-| `port/render/rd_check_record.h`, `rd_check_record.c` | the start-up self-tests' record: the slow self-tests of the units on in a release (`rd_ckr_units`: the VU passes' lean, premultiplied and early entries, the shadow count, the volumes' stencil entry, the flat screen draws, the motion blur's four units, the straight sprites, the menu's entries, the last step without SCENE's dead depth, the shadows over the volumes' rectangles) run once per key (the device as the rate card names it with the driver's own words where it gives no version, the build, the unit's inputs, the checks before it), their verdicts in `logs/checks.txt` (`rd_check_record`, `rd_check_record_runs`; [RENDER_PERF_4.md](RENDER_PERF_4.md#the-five-exact-units-on-in-a-release)) |
+| `port/render/rd_check_record.h`, `rd_check_record.c` | the start-up self-tests' record: the slow self-tests of the units on in a release (`rd_ckr_units`: the VU passes' lean, premultiplied and early entries, the shadow count, the volumes' stencil entry, the reduction above 1x, the softening's composite, the flat screen draws, the motion blur's four units, the screen draws above 1x, the straight sprites, the reduction's float bodies, the menu's entries, the last step without SCENE's dead depth, the shadows over the volumes' rectangles) run once per key (the device as the rate card names it with the driver's own words where it gives no version, the build, the unit's inputs, the checks before it), their verdicts in `logs/checks.txt` (`rd_check_record`, `rd_check_record_runs`; [RENDER_PERF_4.md](RENDER_PERF_4.md#the-five-exact-units-on-in-a-release)) |
 | `port/render/rd_ratecard.h`, `rd_ratecard.c`, `rd_ratecard_run.c` | the rate card: at start-up the device times small synthetic frames through the game's own builds and logs its unit costs (a shaded fragment, a hidden one with discard and through the twin, a vertex, a triangle, the 2x2-quad factor, a pass, a blended fragment), once per device, driver, backend, size and version (`logs/ratecard.txt`); a diagnostic, nothing in play reads it (`rd_ratecard_rule`, `rd_ratecard_mali`, `rd_ratecard_lavapipe`, `rd_ratecard_end`; [The rate card](RENDER_PERF.md#the-rate-card)) |
 | `port/render/rd_present_scene.c` | the present from SCENE, off ([RENDER_POST.md](RENDER_POST.md#the-present-from-scene-off-by-default-until-measured)) |
 | `port/render/rd_perf_clock.h`, `rd_perf_clock.c`, `rd_perf_clock.cmake` | a replay's GPU clock against the CPU's: its start after its submit, the wait's trace, unwritten stamps, the line (pure; [ANDROID_DIAGNOSTICS.md](ANDROID_DIAGNOSTICS.md#issue-123-what-the-gpu-did-during-a-stall)) |
@@ -1643,7 +1644,8 @@ SCENE size, so each line is whole (`port/render/rd_blend_selftest.c`; `port/rend
 
 Where the device orders the attachment read (Vulkan with `RhiLimits.rasterOrderAttachment`: Mali
 with the ARM extension, Adreno on Turnip, lavapipe; not PowerVR, not Qualcomm's own driver, not
-MoltenVK), `[dev] uber = auto` (the default, on a tile-based GPU; `on` anywhere the read is) asks
+MoltenVK), `[dev] uber = on` (`auto`, the default, takes it on no device:
+[PIPELINES.md](PIPELINES.md#gs-state-as-data)) asks
 for the attachment read itself and draws every pass it can through it: the blend, the write mask
 and DATE become shader data and leave the pipeline key, so the start-up set is several times
 smaller ([PIPELINES.md](PIPELINES.md#gs-state-as-data) has the fields, the set, the device rule,
@@ -2624,7 +2626,7 @@ The options:
 
 ## Shader families
 
-The entries the replay binds are named in `s_vsNames` and `s_fsNames` (`port/render/rd_replay.c`).
+The entries the replay binds are named in `s_vsNames` and `s_fsNames` (`port/render/rd_gpu_init.c`).
 The families and what each entry draws are [SHADERS.md](SHADERS.md#the-families)'s.
 
 ## Tests

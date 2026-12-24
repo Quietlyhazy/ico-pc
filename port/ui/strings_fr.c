@@ -136,6 +136,7 @@ const char *const
             [UI_STR_PAD_MISC4] = "Bouton extra 4",
             [UI_STR_PAD_MISC5] = "Bouton extra 5",
             [UI_STR_PAD_MISC6] = "Bouton extra 6",
+            [UI_STR_PAD_TOUCHPAD] = "Pavé tactile",
             [UI_STR_PAD_LSTICK_LEFT] = "Stick G gauche",
             [UI_STR_PAD_LSTICK_RIGHT] = "Stick G droite",
             [UI_STR_PAD_LSTICK_UP] = "Stick G haut",
@@ -399,11 +400,12 @@ const char *const
             [UI_STR_DUMP_MODELS_NOTE] =
                 "Pour les créateurs de packs : chaque partie de modèle en fichier glTF, dans models/%s/dumps du dossier utilisateur.",
             [UI_STR_OPT_REPORT_PICTURE] = "Capture pour un rapport de bug",
-            [UI_STR_REPORT_PICTURE_NOTE] =
-                "Enregistre l’image à l’écran 3 secondes plus tard, avec le journal, en zip dans le dossier dumps.",
+            [UI_STR_REPORT_PICTURE_NOTE] = "Dans 3 secondes, enregistre l’image et le journal en zip dans ce dossier :\n%s",
             [UI_STR_REPORT_PICTURE_ARMED] = "Capture dans 3 secondes",
-            [UI_STR_REPORT_PICTURE_ARMED_BODY] =
-                "Quittez le menu maintenant.\nLe zip va dans le dossier dumps.",
+            [UI_STR_REPORT_PICTURE_ARMED_BODY] = "Quittez le menu maintenant.\nLe zip va dans ce dossier :\n%s",
+[UI_STR_REPORT_PICTURE_SAVED] = "Image enregistrée pour un rapport de bug",
+[UI_STR_REPORT_PICTURE_SAVED_BODY] = "Les fichiers sont dans ce dossier :\n%s",
+[UI_STR_REPORT_PICTURE_HIDDEN] = "Ce dossier est masqué. Dans l’appli Fichiers, Ctrl + . (point) l’affiche.",
 #if ICO_RC_TOOLS
             [UI_STR_OPT_SHARE_REPORT] = "Partager un rapport de bug",
             [UI_STR_SHARE_REPORT_NOTE] =
@@ -505,6 +507,23 @@ const char *const
             [UI_STR_VAL_GRAPHICS_AUTOMATIC] = "Automatique",
             [UI_STR_GRAPHICS_API_NOTE] =
                 "Appliquer change maintenant ; sinon, le choix sert au prochain démarrage.",
+            [UI_STR_VAL_GRAPHICS_SOFTWARE] = "processeur",
+            [UI_STR_GRAPHICS_API_SOFT_NOTE] =
+                "Le processeur dessine chaque image : aucune puce graphique n'est utilisée, le jeu est très lent.",
+            [UI_STR_SOFT_TITLE] =
+                "La puce graphique n'est pas utilisée",
+            [UI_STR_SOFT_GENERIC] =
+                "Le système dessine chaque image avec le\nprocesseur : aucun pilote graphique n'est utilisé,\nle jeu sera donc très lent.",
+            [UI_STR_SOFT_NO_NODE] = "ChromeOS ne donne pas la puce graphique à Linux.\n1. Tapez chrome://flags#crostini-gpu-support dans\nla barre d'adresse de Chrome, mettez Enabled.\n2. N'appuyez pas sur Restart sur la page : rien\nne change et les applis Linux peuvent ne plus\nafficher de fenêtre.\n3. Éteignez le Chromebook, rallumez-le et\nrelancez le jeu.",
+            [UI_STR_GRAPHICS_SOFT_WHY] = "Pourquoi le jeu est-il lent ?",
+            [UI_STR_GRAPHICS_SOFT_WHY_NOTE] = "Affiche de nouveau le message du démarrage : pourquoi la puce graphique n'est pas utilisée et que faire.",
+            [UI_STR_SOFT_NO_GROUP] = "Le Linux de ce Chromebook a la puce graphique,\nmais le jeu n'a pas pu l'utiliser : il sera très lent.\nIl n'a trouvé aucun réglage qui y remédie. Pour\nqu'il la cherche encore, mettez Options >\nGraphismes > API graphique sur Automatique, éteignez\nle Chromebook, rallumez-le et relancez le jeu. Cela\npeut ne rien changer. Envoyez ico-pc.log du dossier\nlogs à\ngithub.com/nathanialf/ico-pc/issues",
+    [UI_STR_SOFT_CHOSEN] =
+        "Le processeur dessine toutes les images : le jeu est\ntrès lent. Vous avez choisi vous-même l'API graphique.\nSur Automatique, le jeu cherche la puce graphique au\ndémarrage et le dit s'il ne peut pas l'utiliser.\nMettez Options > Graphismes > API graphique sur\nAutomatique, puis relancez le jeu.",
+    [UI_STR_SOFT_NEXT] =
+        "Le processeur dessine toutes les images : le jeu est\ntrès lent. Le jeu choisit comment dessiner au\ndémarrage : le prochain utilisera peut-être la puce\ngraphique. Relancez le jeu pour essayer.",
+    [UI_STR_SOFT_UNKNOWN] =
+                "Linux atteint la puce graphique, mais le système\ndessine avec le processeur : le jeu sera très lent.\nLa cause n'est pas connue ici : envoyez-nous\nico-pc.log depuis le dossier logs.",
             [UI_STR_OPT_GRAPHICS_ADAPTER] = "Carte graphique",
             [UI_STR_GRAPHICS_ADAPTER_NOTE] =
                 "La carte graphique qui dessine le jeu. Appliquer change maintenant ; sinon, le choix sert au prochain démarrage.",
@@ -702,7 +721,7 @@ const char *const
             [UI_STR_OPT_VAR_DEBUG_MENU_NOTE] =
                 "Le menu de débogage du jeu, pour les développeurs. Désactive les succès.",
             [UI_STR_OPT_VAR_TOUGHNESS_NOTE_DEMO] =
-                "Américain n’est pas proposé sur cette démo : ses ombres ne sont pas celles du disque nord-américain. Sans durcissement : les ombres ne durcissent pas aux parties suivantes.",
+                "Américain n’est pas proposé sur cette démo : ses ombres ne sont pas celles du disque nord-américain. Sans durcissement : aucun aux parties suivantes.",
             [UI_STR_OPT_VAR_NO_HINTS_NOTE_2001] =
                 "Cette version du jeu ne donne aucun indice : cela ne change rien.",
             [UI_STR_OPT_VAR_NO_LOOK_NOTE_2001] =
@@ -973,6 +992,8 @@ const char *const
             [UI_STR_START_BACK] = "Appuyez sur Retour pour arrêter",
             [UI_STR_OPT_START_MUSIC] = ("Musique pendant la préparation du jeu"),
             [UI_STR_START_MUSIC_NOTE] =
-                ("Musique douce pendant que le jeu se prépare. Touchez le haut-parleur en haut à droite ou appuyez sur un bouton ou M pour la couper ou la remettre."),
+                ("Musique pendant que le jeu se prépare. Touchez le haut-parleur en haut à droite ou appuyez sur un bouton ou M pour la couper ou la remettre."),
+    [UI_STR_START_GUARD_TITLE] = "Le jeu a changé de rendu graphique",
+    [UI_STR_START_GUARD_BODY] = "%s n'a pas démarré les deux dernières fois,\nce démarrage utilise donc %s.\nVous pouvez le changer dans les Options.",
 };
 /* clang-format on */

@@ -276,7 +276,9 @@ int ico_diag_watchdog_paused(void);
    hang of the game) and the heartbeat goes on with "<what> for N s, last
    step: <the last ico_diag_step line>"; when nothing moves for `seconds` (no
    ico_diag_step, no ico_diag_switch_progress: a shader or a pipeline made,
-   rhi.h RhiWaitHooks.made; no pipeline of the set finished) the run ends
+   rhi.h RhiWaitHooks.made; no pipeline of the set finished; no start-up
+   check begun or ended and no picture begun inside one,
+   ico_diag_switch_check) the run ends
    with the watchdog's report "WATCHDOG: <what>: nothing moved for N s (the
    last step: ...)", the main thread's stack sampled where it stands (inside
    the graphics driver when it hung there), exit code 4.  Only while a limit
@@ -285,12 +287,39 @@ int ico_diag_watchdog_paused(void);
 void ico_diag_watchdog_switch(unsigned int seconds, const char *what);
 /* A shader or pipeline made: progress for the switch's limit only. Any thread. */
 void ico_diag_switch_progress(void);
+
+/* One of the renderer's start-up checks begun (ICO_DIAG_CHECK_BEGIN), ended
+   (ICO_DIAG_CHECK_END), or a picture begun inside one
+   (ICO_DIAG_CHECK_PICTURE), name the check's (port/render/rd.h
+   rd_set_check_progress_fn, the window's): progress for the switch's limit
+   as ico_diag_switch_progress (issue 248: the checks under one step line
+   took longer than the limit on a processor-drawn device, each moving),
+   and counted for its lines: once a switch's checks have run for half its
+   limit, "watchdog: <what>: the start-up checks have run N s ..."; when the
+   limit ends the run, a line before the report with the checks ended since
+   the last step line and the check running and for how long.  Each call is
+   also the game's second sign of life (ico_diag_note_progress), so a run
+   of checks inside one Main tick in play (a new SCENE size runs the size
+   checks again) does not trip the later limit while they move; a check
+   silent for that limit still does.  The thread that runs the checks: the
+   main one at the start and in a switch, the render thread when a new
+   SCENE size runs the size checks again in play; the counts are atomic and
+   the name is published whole, so the watchdog's thread reads them while
+   either writes. */
+enum { ICO_DIAG_CHECK_BEGIN = 0, ICO_DIAG_CHECK_END = 1, ICO_DIAG_CHECK_PICTURE = 2 };
+
+void ico_diag_switch_check(int what, const char *name);
 /* A step of the start or of the switch, one line written to the log at
    once (what stdout and stderr hold flushed first, so the log keeps its
    order): a hang or a kill inside the step leaves the line naming it.  The
    crash and watchdog reports repeat it ("ico_pc: the last step: <line>"),
    and it is progress for the switch's limit. Main thread. */
 void ico_diag_step(const char *fmt, ...) ICO_DIAG_PRINTF(1, 2);
+/* The game's own end is under way (main returned, the fatal box, the
+   game's Exit): the exit marker (end_watch.h) stays silent from here.  An
+   exit() before this call is logged with its callers and becomes
+   last-run.txt's end. */
+void ico_diag_exit_known(const char *why);
 /* The device's start-up shader set as it is made (window_switch.c's made
    hook from rhi.h rhi_plan_progress): made of total so far, secs since its
    first shader; total 0 once the set ended (rhi_plan_end).  Steps
@@ -1170,6 +1199,13 @@ int ico_diag_fatal_started(void);
    faults); main_host.c calls it. */
 void ico_diag_arm_vectored(void);
 #endif
+/* Windows: registers the last vectored handler again, so it is behind the
+   handlers libraries have added since (the graphics driver's and SDL's
+   load with the window and the renderer, after ico_diag_arm_vectored);
+   one line with when.  main_host.c calls it once the renderer is open,
+   window_switch.c after each switch.  Nothing before ico_diag_arm_vectored
+   and elsewhere. */
+void ico_diag_last_handler_again(const char *when);
 
 /* --- The game's hooks (calls in ico2/) ----------------------------------- */
 

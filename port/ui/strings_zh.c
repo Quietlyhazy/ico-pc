@@ -131,6 +131,7 @@ const char *const ui_strings_zh[UI_STR_COUNT] = {
     [UI_STR_PAD_MISC4] = "其他按鈕 4",
     [UI_STR_PAD_MISC5] = "其他按鈕 5",
     [UI_STR_PAD_MISC6] = "其他按鈕 6",
+    [UI_STR_PAD_TOUCHPAD] = "觸控板",
     [UI_STR_PAD_LSTICK_LEFT] = "左搖桿左",
     [UI_STR_PAD_LSTICK_RIGHT] = "左搖桿右",
     [UI_STR_PAD_LSTICK_UP] = "左搖桿上",
@@ -383,9 +384,13 @@ const char *const ui_strings_zh[UI_STR_COUNT] = {
     [UI_STR_DUMP_MODELS_NOTE] =
         "供模型包製作者使用：將每個模型部件保存為 glTF 檔案，放在使用者資料夾的 models/%s/dumps。",
     [UI_STR_OPT_REPORT_PICTURE] = "保存錯誤回報用的畫面",
-    [UI_STR_REPORT_PICTURE_NOTE] = "3秒後保存目前的畫面，連同記錄檔打包成 zip 放到 dumps 資料夾。",
+    [UI_STR_REPORT_PICTURE_NOTE] = "3秒後保存目前的畫面，連同記錄檔打包成 zip 放到這個資料夾：\n%s",
     [UI_STR_REPORT_PICTURE_ARMED] = "3秒後保存畫面",
-    [UI_STR_REPORT_PICTURE_ARMED_BODY] = "請現在離開選單。\nzip 檔會放到 dumps 資料夾。",
+    [UI_STR_REPORT_PICTURE_ARMED_BODY] = "請現在離開選單。\nzip 檔會放到這個資料夾：\n%s",
+    [UI_STR_REPORT_PICTURE_SAVED] = "已保存錯誤回報用的畫面",
+    [UI_STR_REPORT_PICTURE_SAVED_BODY] = "檔案在這個資料夾：\n%s",
+    [UI_STR_REPORT_PICTURE_HIDDEN] =
+        "這個資料夾是隱藏的。在「檔案」應用程式中按 Ctrl + . 就會顯示。",
 #if ICO_RC_TOOLS
     [UI_STR_OPT_SHARE_REPORT] = "分享錯誤回報",
     [UI_STR_SHARE_REPORT_NOTE] =
@@ -485,6 +490,24 @@ const char *const ui_strings_zh[UI_STR_COUNT] = {
     [UI_STR_OPT_GRAPHICS_API] = "圖形 API",
     [UI_STR_VAL_GRAPHICS_AUTOMATIC] = "自動",
     [UI_STR_GRAPHICS_API_NOTE] = "按「套用」會立即切換；不按則從下次啟動起使用您的選擇。",
+    [UI_STR_VAL_GRAPHICS_SOFTWARE] = "處理器",
+    [UI_STR_GRAPHICS_API_SOFT_NOTE] =
+        "處理器正在繪製每個畫面：未使用圖形晶片，因此遊戲會慢到難以遊玩。",
+    [UI_STR_SOFT_TITLE] = "未使用圖形晶片",
+    [UI_STR_SOFT_GENERIC] =
+        "系統正以處理器繪製每個畫面。沒有使用任何顯示驅動程式，因此遊戲會慢到難以遊玩。",
+    [UI_STR_SOFT_NO_NODE] =
+        "ChromeOS 沒有讓 Linux 使用圖形晶片。\n1. 在 Chrome 開啟 chrome://flags#crostini-gpu-support，設為 Enabled。\n2. 不要按該頁面的 Restart 按鈕：設定不會生效，之後 Linux 應用程式可能完全不顯示視窗。\n3. 將 Chromebook 關機再開機，再重新啟動遊戲。",
+    [UI_STR_GRAPHICS_SOFT_WHY] = "遊戲為什麼很慢？",
+    [UI_STR_GRAPHICS_SOFT_WHY_NOTE] = "再次顯示啟動時的通知：為何未使用圖形晶片，以及該怎麼做。",
+    [UI_STR_SOFT_NO_GROUP] =
+        "這台 Chromebook 的 Linux 有圖形晶片，但遊戲無法使用它，因此會慢到難以遊玩。遊戲沒有找到能解決這個問題的設定。若要讓遊戲再檢查一次，請將選項 > 圖形 > 圖形 API 設為自動，將 Chromebook 關機再開機，再重新啟動遊戲，但不一定有用。請將 logs 資料夾中的 ico-pc.log 回報到 github.com/nathanialf/ico-pc/issues。",
+    [UI_STR_SOFT_CHOSEN] =
+        "目前以處理器繪製所有畫面，因此遊戲會慢到難以遊玩。您自行選擇了圖形 API。設為自動時，遊戲會在啟動時檢查圖形晶片，若無法使用則會顯示通知。請將選項 > 圖形 > 圖形 API 設為自動，然後重新啟動遊戲。",
+    [UI_STR_SOFT_NEXT] =
+        "目前以處理器繪製所有畫面，因此遊戲會慢到難以遊玩。遊戲在啟動時選擇繪製方式，因此下次啟動可能會使用圖形晶片。請重新啟動遊戲試試看。",
+    [UI_STR_SOFT_UNKNOWN] =
+        "Linux 能存取圖形晶片，但系統仍以處理器繪製，因此遊戲會慢到難以遊玩。這裡無法得知原因：請回報 logs 資料夾中的 ico-pc.log。",
     [UI_STR_OPT_GRAPHICS_ADAPTER] = "顯示卡",
     [UI_STR_GRAPHICS_ADAPTER_NOTE] =
         "繪製遊戲畫面的顯示卡。按「套用」會立即切換；不按則從下次啟動起使用您的選擇。",
@@ -747,7 +770,7 @@ const char *const ui_strings_zh[UI_STR_COUNT] = {
     [UI_STR_STATES_CKPT_NONE] = "由版本 %s 建立，無法繼續，也沒有中繼點。",
     [UI_STR_OPT_EFFECT_GLOW_SMOOTH] = "影格間的光暈",
     [UI_STR_EFFECT_GLOW_SMOOTH_NOTE] =
-        "「原版」讓遊戲本身影格的光暈沿用到其間顯示的影格；「平滑」則為顯示的每一格重新計算，能跟上快速的鏡頭轉動，但會多佔用顯示卡的時間。",
+        "「原版」讓遊戲本身影格的光暈沿用到其間顯示的影格；「平滑」則每一格重新計算，能跟上快速的鏡頭轉動，但較佔用顯示卡。",
     [UI_STR_EFFECT_GLOW_SMOOTH_LOCKED] = "僅在影格率高於「原版」且光暈開啟時有作用。",
     [UI_STR_OPT_EFFECT_MOTION_BLUR_STRENGTH] = "動態模糊強度",
     [UI_STR_EFFECT_MOTION_BLUR_STRENGTH_NOTE] = "調小後殘影消失得更快；100 為 PS2 原本的殘影。",
@@ -908,5 +931,7 @@ const char *const ui_strings_zh[UI_STR_COUNT] = {
     [UI_STR_START_BACK] = "按返回鍵停止",
     [UI_STR_OPT_START_MUSIC] = ("啟動時的音樂"),
     [UI_STR_START_MUSIC_NOTE] =
-        ("遊戲啟動時小聲播放音樂。點按右上角的圖示，或按任一按鈕或 M 鍵，即可開啟或關閉。"),
+        ("遊戲啟動時播放音樂。點按右上角的圖示，或按任一按鈕或 M 鍵，即可開啟或關閉。"),
+    [UI_STR_START_GUARD_TITLE] = "已改用其他圖形方式",
+    [UI_STR_START_GUARD_BODY] = "%s 最近兩次都沒能啟動，\n這次改用 %s。\n可以在選項中更改。",
 };

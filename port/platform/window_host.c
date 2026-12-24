@@ -66,6 +66,7 @@
 #include "ui_mouse.h"
 #include "video_options.h"
 #include "video_start.h" /* SDL's video with a second try (issue 244) */
+#include "start_guard.h" /* starts that end before their first picture (issue 243) */
 #include "window_host.h"
 #include "log_cost.h" /* LOG_COST_DRAIN */
 #include "mem_watch.h"
@@ -75,6 +76,7 @@
 #include "window_bones.h"
 #include "window_robust.h"
 #include "window_display_rate.h"
+#include "window_place.h"
 #include "window_settle.h"
 #include "window_pipe_finish.h"
 #include "window_present.h"
@@ -105,6 +107,8 @@
 #include "window_switch.h"
 #include "window_video.h"
 #include "gl_switch_rule.h"     /* OpenGL ES's way back at the start */
+#include "gpu_access_linux.h"   /* the graphics device's access (issue 243) */
+#include "window_soft.h"        /* the notice when the processor draws (issue 243) */
 #include "window_gles.h"        /* the OpenGL ES window */
 #include "window_gfx_restart.h" /* Android's switch by a restart, the OpenGL ES probe */
 #include "state.h"              /* save states: the shortcuts and the picture */
@@ -683,6 +687,9 @@ static void video_apply(int force)
        flag); the option follows the window (window_fullscreen_event) */
     request = 0;
 #endif
+    if (request && window_place_keeps(ico_video_window_mode_name(o.windowMode))) {
+        request = 0; /* issue 253: the window is the display (window_place.h) */
+    }
     int exclusiveChanged = 0;
     if (request) {
         /* the swapchain's exclusive request first: the resize event that
@@ -1226,20 +1233,21 @@ static bool SDLCALL lifecycle_watch(void *userdata, SDL_Event *event)
     return true;
 }
 
-/* the start-up screen's state and callback (the callback is below, with the
-   progress view) */
-typedef struct PipeScreen {
-    uint64_t startNs, lastNs;
-    int drawn;
-} PipeScreen;
+/* the start-up screen's state (PipeScreen, window_loss.h) and callback (below,
+   with the progress view).  Both keep the names and the linkage v0.12.6 gave
+   them: its code took pipeline_progress's address, so a save state of that
+   release may hold its start and the load finds the function again by this
+   name (port/state_legacy/README.md, "Function pointers"), and
+   progress_present_notes names its own static.  window_loss.c reaches them
+   through the forwards at this file's end. */
+static int pipeline_progress(void *ctx, uint32_t done, uint32_t total);
+static int progress_present_notes(const char *title, const char *phase, int pct, int allowCancel,
+                                  const char *note0, const char *note1);
 
 /* the screen's title: the start's, or Apply's switch (ico_window_reopen) */
 static const char *s_pipeTitle = "Starting ICO";
 
-static int pipeline_progress(void *ctx, uint32_t done, uint32_t total);
 static int display_progress(void *ctx, uint32_t done, uint32_t total);
-static int progress_present_notes(const char *title, const char *phase, int pct, int allowCancel,
-                                  const char *note0, const char *note1);
 static void start_pulse(const char *next);
 
 /* Issue 188: the start-up screen around the blend and VU pre-pass
@@ -1290,6 +1298,10 @@ static void start_pulse(const char *next)
     static int inside;
 
     checks_count(); /* the checks segment's count, while it runs */
+    /* a step of the self-tests or the rate card done: the switch's watch
+       moves (issue 248; the checks themselves move it inside, window_switch.c
+       checkProgress) */
+    ico_diag_switch_progress();
     /* the draw first, then the next step's name: a gap ending here is
        named after the step that ran in it, not the one about to run */
     if (!inside && window_start_shown_screen() && window_start_due()) {
@@ -1381,190 +1393,6 @@ static void choose_driver(void)
 }
 #endif
 
-/* rd's note of the pipeline it asks the driver for, into the crash
-   report's activity note (diag_host.h) */
-static void window_activity(const char *note)
-{
-    if (note != NULL) {
-        ico_diag_set_activity("%s", note);
-    } else {
-        ico_diag_clear_activity();
-    }
-}
-
-/* The loss bisect (docs/port/RENDER.md, "The loss bisect";
-   diag_host.h ico_diag_loss_bisect): the lost frame of the previous run's
-   loss dump (the zip's first .rddump, taken out to a file beside it)
-   replayed by a renderer of its own on this window, one pass longer each
-   time with a wait for the GPU after each (rd.h rd_loss_bisect); that
-   renderer is shut down after, the device lost or not, and the game's
-   own starts as at any start. Diagnostics only: whatever happens, the
-   game starts. user: the game's RdSettings. */
-/* the start-up screen's progress function while the bisect creates the
-   lost frame's pipelines (rd.h rd_loss_bisect): the same screen and event
-   pump as the start-up set's, but never a present on a lost device (the
-   bisect reports a loss itself; device_lost_quit's box and dump are the
-   game's) */
-static int bisect_progress(void *ctx, uint32_t done, uint32_t total)
-{
-    if (rhi_device_lost()) {
-        return 1;
-    }
-    return pipeline_progress(ctx, done, total);
-}
-
-static bool bisect_dump_file(const char *zip, char *dump, size_t dumpSize, uint32_t *gw,
-                             uint32_t *gh, float *aspect, char *line, size_t size)
-{
-    return window_bisect_dump_nth(zip, 0, ".rddump", dump, dumpSize, gw, gh, aspect, line, size);
-}
-
-/* what the first level found, for the second (window_bisect_step) */
-static struct {
-    uint32_t pass, draws, passes;
-} s_bisect1;
-
-static int window_loss_bisect(const char *zip, char *line, size_t size, void *user)
-{
-    const RdSettings *game = (const RdSettings *)user;
-    char dump[ICO_PATH_MAX + 32];
-    uint32_t gw = 0, gh = 0;
-    float aspect = 0.0f;
-    RdLossBisect b;
-
-    memset(&s_bisect1, 0, sizeof(s_bisect1));
-    if (!bisect_dump_file(zip, dump, sizeof(dump), &gw, &gh, &aspect, line, size)) {
-        return ICO_DIAG_BISECT_NOT_RUN;
-    }
-    /* the frame's own size and aspect, the game's other settings */
-    RdSettings rs = *game;
-    rs.aspect = aspect;
-    rd_set_activity_fn(window_activity);
-    if (!rd_init(gw, gh, &rs, s_window)) {
-        snprintf(line, size, "the renderer did not start (the lines above say why)");
-        ico_remove(dump);
-        return ICO_DIAG_BISECT_NOT_RUN;
-    }
-    /* the frame's pipelines compile on worker threads behind the
-       start-up screen, which takes the window's events */
-    static PipeScreen screen;
-    rd_set_pipeline_progress(bisect_progress, &screen);
-    rd_loss_bisect(dump, &b);
-    /* the last step, with the renderer still up: the two frames of the zip
-       back to back with no wait between them, as the game's pictures
-       overlap (the passes above each wait for the GPU, so they never do) */
-    RdLossOverlap ov;
-    const bool overlapRan = window_bisect_overlap(zip, dump, &b, gw, gh, &ov);
-
-    rd_set_pipeline_progress(NULL, NULL);
-    ico_diag_set_pipelines(0, 0, 0);
-    rd_shutdown();
-    ico_remove(dump);
-    fprintf(stderr,
-            "window: loss bisect: frame %u, %u passes, %u replays in %.1f s; the bisect's "
-            "renderer is shut down\n",
-            (unsigned)b.frame, (unsigned)b.passes, (unsigned)b.replays, b.ms / 1000.0);
-    if (overlapRan && ov.result == RD_BISECT_LOST) {
-        /* no pass to narrow (the second level has nothing to replay draw by
-           draw: s_bisect1 stays empty) */
-        snprintf(line, size,
-                 "pass by pass with a wait after each, the whole frame (%u passes) did not lose "
-                 "the device, but frames %u%s%u replayed back to back %u times with no wait "
-                 "between them lost it%s (the game's pictures overlap like that)",
-                 (unsigned)b.passes, (unsigned)ov.beforeFrame,
-                 ov.beforeFrame ? " and " : " (alone) ", (unsigned)ov.lostFrame,
-                 (unsigned)ov.rounds, ov.lostAt ? "" : ", at the wait after the last");
-        return ICO_DIAG_BISECT_LOST;
-    }
-    switch (b.result) {
-    case RD_BISECT_LOST:
-        s_bisect1.pass = b.pass;
-        s_bisect1.draws = b.draws;
-        s_bisect1.passes = b.passes;
-        if (b.next[0] != '\0') {
-            fprintf(stderr,
-                    "window: loss bisect: the replay stopped as %s began (drawing nothing "
-                    "in it)\n",
-                    b.next);
-        }
-        snprintf(line, size, "%s", b.line);
-        return ICO_DIAG_BISECT_LOST;
-    case RD_BISECT_CLEAN:
-        snprintf(line, size,
-                 "the whole frame (%u passes) ran one more pass at a time without losing the "
-                 "device%s",
-                 (unsigned)b.passes,
-                 overlapRan ? "; then the frames back to back with no wait between them "
-                              "(overlapping like the game's pictures) did not lose it either"
-                            : "; the overlap step did not run (the lines above say why)");
-        return ICO_DIAG_BISECT_CLEAN;
-    default:
-        snprintf(line, size, "%s", b.line);
-        return ICO_DIAG_BISECT_NOT_RUN;
-    }
-}
-
-/* One step of the loss bisect's second level (diag_host.h
-   IcoBisect2StepFn): the lost frame taken out of the zip again, a renderer
-   of its own (rd_init; NOINIT when it does not start: the step runs again
-   at the next start), the progress screen on it before the replay (never
-   on a lost device), the replay with the step's draw window
-   (rd_loss_bisect_step), then that renderer shut down, the device lost or
-   not. */
-static int window_bisect_step(const char *zip, uint32_t pass, uint32_t number,
-                              const RdBisectStep *step, RdBisectKey *key, char *note,
-                              size_t noteSize, double *ms, void *user)
-{
-    const RdSettings *game = (const RdSettings *)user;
-    const Uint64 t0 = SDL_GetTicksNS();
-    char dump[ICO_PATH_MAX + 32], phase[64];
-    uint32_t gw = 0, gh = 0;
-    float aspect = 0.0f;
-    RdLossStep o;
-
-    if (!bisect_dump_file(zip, dump, sizeof(dump), &gw, &gh, &aspect, note, noteSize)) {
-        return ICO_DIAG_BISECT2_NOT_RUN;
-    }
-    RdSettings rs = *game;
-    rs.aspect = aspect;
-    rd_set_activity_fn(window_activity);
-    if (!rd_init(gw, gh, &rs, s_window)) {
-        ico_remove(dump);
-        *ms = (double)(SDL_GetTicksNS() - t0) / 1e6;
-        return ICO_DIAG_BISECT2_NOINIT;
-    }
-    snprintf(phase, sizeof(phase), "Checking the graphics problem (step %u of %u)",
-             (unsigned)number, (unsigned)RD_BISECT_PLAN_STEPS);
-    if (!rhi_device_lost()) {
-        progress_present_notes("Starting ICO", phase, (int)(number * 100u / RD_BISECT_PLAN_STEPS),
-                               0, NULL, NULL);
-    }
-    static PipeScreen screen;
-    rd_set_pipeline_progress(bisect_progress, &screen);
-    rd_loss_bisect_step(dump, pass, step->drawFirst, step->drawLast, step->filter, step->arg, &o);
-    rd_set_pipeline_progress(NULL, NULL);
-    ico_diag_set_pipelines(0, 0, 0);
-    rd_shutdown();
-    ico_remove(dump);
-    *ms = (double)(SDL_GetTicksNS() - t0) / 1e6;
-    if (o.result == RD_BISECT_NOT_RUN) {
-        snprintf(note, noteSize, "%s", o.line);
-        return ICO_DIAG_BISECT2_NOT_RUN;
-    }
-    memset(key, 0, sizeof(*key));
-    key->valid = o.note.valid;
-    key->vu = o.note.vu;
-    key->skinned = o.note.skinned;
-    key->vs = o.note.vs;
-    key->clip = o.note.clip;
-    key->tex = o.note.tex;
-    rd_draw_note_text(&o.note, note, noteSize);
-    return o.result == RD_BISECT_LOST ? ICO_DIAG_BISECT2_LOST : ICO_DIAG_BISECT2_CLEAN;
-}
-
-/* the second level's wall bound a start (diag_host.h ico_diag_loss_bisect2) */
-#define WINDOW_BISECT2_BUDGET_MS 90000.0
-
 /* the restart step this run is at (startup_retry.h; ico_window_open):
    device_lost_quit's box says when a loss step's run lost the card too */
 static StartupRetry s_retry = STARTUP_RETRY_NONE;
@@ -1590,17 +1418,45 @@ static bool window_have_d3d12(void)
 /* Automatic's fallback: the backend did not start (its window, or rd_init:
    the lines before say which), so the start goes on with the next one the
    build links, once each: after Vulkan, Direct3D 12 (Windows: the tested
-   one), then OpenGL, then on a Linux desktop OpenGL ES (s_autoGlesTried) (the caller makes a new window: OpenGL needs one made
-   with SDL_WINDOW_OPENGL, window_flags). False, nothing changed, when the
-   player chose the backend or nothing is left to try. A crash or loss on
-   the fallback takes the start-up retry's orders with its name as the
-   backend (startup_retry.c, unchanged) */
+   one), then OpenGL, then on a Linux desktop OpenGL ES (the caller makes a
+   new window: OpenGL needs one made with SDL_WINDOW_OPENGL, window_flags).
+   The order's walk is gl_switch_rule.h ico_auto_walk_next (its test pins
+   a Vulkan whose first swapchain could not be made going on to OpenGL).
+   On a Linux desktop a try whose device draws with the processor does not
+   start while another API may have a graphics chip (issue 243: the walk's
+   failedSoftware, the window's rhi_soft_set_refused); with every one
+   software the walk ends on the first one passed over, a software device
+   then taken. False, nothing changed, when the player chose the backend or
+   nothing is left to try. A crash or loss on the fallback takes the
+   start-up retry's orders with its name as the backend (startup_retry.c,
+   unchanged) */
 static const char *const s_fallbackOrder[] = {"d3d12", "opengl"};
-static unsigned s_fallbackTried; /* bit i: s_fallbackOrder[i] already tried this start */
-/* Linux: OpenGL ES, Automatic's last resort there, already tried this start
-   (gl_switch_rule.h ico_auto_last_resort; not in s_fallbackOrder, which
-   every platform walks: tools/check_gl_kind.py) */
-static bool s_autoGlesTried;
+/* the walk's state this start (tried, OpenGL ES tried, passed over, last
+   step); OpenGL ES, the last resort on Linux, is not in s_fallbackOrder,
+   which every platform walks: tools/check_gl_kind.py */
+static IcoAutoWalk s_walk;
+/* when this start's try began (its window's making, open_window): a try
+   that does not start is timed from here (ico_auto_walk_spent) */
+static Uint64 s_tryT0;
+
+static int window_linked(const char *name)
+{
+    return window_have_backend(name) ? 1 : 0;
+}
+
+static IcoAutoFacts window_walk_facts(bool backendExplicit, const char *glesHeld)
+{
+    IcoAutoFacts f;
+
+    memset(&f, 0, sizeof f);
+    f.order = s_fallbackOrder;
+    f.n = (int)(sizeof s_fallbackOrder / sizeof s_fallbackOrder[0]);
+    f.linuxDesktop = ICO_LINUX_DESKTOP_BUILD;
+    f.chosen = backendExplicit ? 1 : 0;
+    f.linked = window_linked;
+    f.glesHeld = glesHeld;
+    return f;
+}
 
 /* A backend this start has tried outside the fallback (the restart's
    Direct3D 12, before it goes on with Vulkan): the fallback skips it, so a
@@ -1608,31 +1464,46 @@ static bool s_autoGlesTried;
    again */
 static void window_fallback_tried(const char *name)
 {
-    for (unsigned i = 0; i < sizeof s_fallbackOrder / sizeof s_fallbackOrder[0]; i++) {
-        if (strcmp(s_fallbackOrder[i], name) == 0) {
-            s_fallbackTried |= 1u << i;
-        }
-    }
+    const IcoAutoFacts f = window_walk_facts(false, NULL);
+
+    ico_auto_walk_mark(&s_walk, &f, name);
 }
 
 /* One line a step: the renderer that did not start, why (its note for the
-   failed-start box, rhi_start_note.h) and the one tried next */
-static void window_fallback_said(const char *failedName, const char *failed, const char *next)
+   failed-start box, rhi_start_note.h) and the one tried next, or (back,
+   issue 243) the search's end and then the software device gone back to */
+static void window_fallback_said(const char *failedName, const char *failed, const char *next,
+                                 const char *back)
 {
     const char *why = rhi_start_note_reason(failedName);
+    char spent[64];
 
-    fprintf(stderr, "window: Automatic: %s did not start (%s); trying %s next\n", failed,
-            why != NULL ? why : "the lines above say why", next);
+    (void)ico_auto_walk_spent_text(&s_walk, spent, sizeof spent);
+    if (back == NULL) {
+        fprintf(stderr, "window: Automatic: %s did not start (%s); trying %s next (so far %s)\n",
+                failed, why != NULL ? why : "the lines above say why", next, spent);
+        return;
+    }
+    fprintf(stderr,
+            "window: Automatic: %s did not start (%s); no graphics API is left to try for a "
+            "graphics chip (so far %s)\n",
+            failed, why != NULL ? why : "the lines above say why", spent);
+    fprintf(stderr,
+            "window: Automatic: no graphics API found a graphics chip on this system; "
+            "going back to %s, drawn by the processor (the search: %s, at every start "
+            "until a graphics API finds a graphics chip)\n",
+            back, spent);
 }
 
 static bool window_fallback_take(const char *cand, const char *failedName, const char *failed,
                                  bool backendExplicit, StartupRetry retry, bool blendExplicit,
-                                 const char **backend)
+                                 const char **backend, bool back)
 {
     if (!window_have_backend(cand) || !rhi_create_backend(cand)) {
         return false;
     }
-    window_fallback_said(failedName, failed, rhi_backend_kind_name(rhi_backend()));
+    window_fallback_said(failedName, failed, rhi_backend_kind_name(rhi_backend()),
+                         back ? cand : NULL);
     fprintf(stderr, "ico_pc: no %s device; using %s\n", failed,
             rhi_backend_kind_name(rhi_backend()));
     *backend = cand;
@@ -1642,8 +1513,11 @@ static bool window_fallback_take(const char *cand, const char *failedName, const
     return true;
 }
 
+/* softPassed: the backend that did not start passed over a device that
+   draws with the processor (rhi_soft_take_passed, read after its rd_init);
+   0 for a window the system did not give */
 static bool window_fallback_backend(bool backendExplicit, StartupRetry retry, bool blendExplicit,
-                                    const char **backend)
+                                    const char **backend, int softPassed)
 {
     const char *failed = rhi_backend_kind_name(rhi_backend());
     const char *failedName = *backend;
@@ -1651,53 +1525,41 @@ static bool window_fallback_backend(bool backendExplicit, StartupRetry retry, bo
     if (backendExplicit) {
         return false;
     }
-    window_fallback_tried(*backend);
-    if (strcmp(*backend, "opengles") == 0) {
-        s_autoGlesTried = true; /* a restart's start on it (startup_retry.h) */
-    }
-    for (unsigned i = 0; i < sizeof s_fallbackOrder / sizeof s_fallbackOrder[0]; i++) {
-        const char *cand = s_fallbackOrder[i];
-
-        if (s_fallbackTried & (1u << i)) {
-            continue;
-        }
-        s_fallbackTried |= 1u << i;
-        if (window_fallback_take(cand, failedName, failed, backendExplicit, retry, blendExplicit,
-                                 backend)) {
-            return true;
-        }
-    }
-    /* Linux: OpenGL ES last, once (a driver that offers it alone: a virtual
-       machine's, a small board's); its own start judges the driver
-       (gl_es_needs.h) and notes why it refuses */
-    const char *last =
-        ico_auto_last_resort(ICO_LINUX_DESKTOP_BUILD, backendExplicit,
-                             window_have_backend("opengles"), s_autoGlesTried, failedName);
+    /* the try that did not start, from its window's making to here */
+    ico_auto_walk_spent(&s_walk, SDL_GetTicksNS() - s_tryT0);
     /* a compile thread the OpenGL start left inside the driver holds the
        desktop library, and SDL would give OpenGL ES that library's context
        (gl_switch_rule.h, the Apply switch's refusal): not tried then */
-    const char *held = last != NULL
-                           ? ico_gl_switch_refusal(last, failedName, rhi_left_in_driver(NULL, NULL))
-                           : NULL;
-    if (held != NULL) {
-        fprintf(stderr, "window: Automatic: OpenGL ES is not tried after %s: %s\n", failed, held);
-        s_autoGlesTried = true;
-        last = NULL;
-    }
-    if (last != NULL) {
-        s_autoGlesTried = true;
-        if (window_fallback_take(last, failedName, failed, backendExplicit, retry, blendExplicit,
-                                 backend)) {
+    const char *held =
+        ico_gl_switch_refusal("opengles", failedName, rhi_left_in_driver(NULL, NULL));
+    const IcoAutoFacts f = window_walk_facts(backendExplicit, held);
+    const char *said = NULL;
+    const char *cand = ico_auto_walk_next(&s_walk, &f, failedName, softPassed, &said);
+    for (;;) {
+        if (said != NULL) {
+            fprintf(stderr, "window: Automatic: OpenGL ES is not tried after %s: %s\n", failed,
+                    said);
+        }
+        if (cand == NULL) {
+            break;
+        }
+        const bool back = s_walk.final && strcmp(cand, s_walk.passed) == 0;
+        if (window_fallback_take(cand, failedName, failed, backendExplicit, retry, blendExplicit,
+                                 backend, back)) {
             return true;
         }
+        cand = ico_auto_walk_next(&s_walk, &f, NULL, 0, &said);
     }
     /* nothing left: the start ends with the box, which lists each
        renderer's reason in the order tried */
+    char spent[64];
     fprintf(stderr,
-            "window: Automatic: %s did not start (%s); nothing is left to try on this system\n",
+            "window: Automatic: %s did not start (%s); nothing is left to try on this system "
+            "(%s)\n",
             failed,
             rhi_start_note_reason(failedName) != NULL ? rhi_start_note_reason(failedName)
-                                                      : "the lines above say why");
+                                                      : "the lines above say why",
+            ico_auto_walk_spent_text(&s_walk, spent, sizeof spent));
     return false;
 }
 
@@ -1755,16 +1617,17 @@ static int summary_format(char *out, size_t n, const IcoVideoOptions *o, const c
                           const char *pads)
 {
     const RhiLimits *l = rhi_limits();
+    char soft[320]; /* issue 243: drawn by the processor, the device's access */
 
     return snprintf(
         out, n,
-        "version %s; %s; GPU %s (%s); %s; %s preset, resolution %s, aspect %s, framerate %s%s; "
+        "version %s; %s; GPU %s (%s)%s; %s; %s preset, resolution %s, aspect %s, framerate %s%s; "
         "window mode %s; %s; index values up to %u; robust access %s; controller %s%s; disc %s; %s; "
         "%s; %s",
         ico_diag_version(), summary_platform(), rhi_adapter_name(),
         l->driverText != NULL ? l->driverText : "driver unknown",
-        rhi_backend_kind_name(rhi_backend()), video_preset_label(o), res,
-        ico_video_aspect_name(o->aspect), fr, window_fifo_words(),
+        window_soft_summary(soft, sizeof soft), rhi_backend_kind_name(rhi_backend()),
+        video_preset_label(o), res, ico_video_aspect_name(o->aspect), fr, window_fifo_words(),
         ico_video_window_mode_name(o->windowMode), rd, (unsigned)l->maxDrawIndexedIndexValue,
         l->robustText != NULL                ? l->robustText
         : rhi_backend() == RHI_BACKEND_D3D12 ? "D3D12's own"
@@ -2322,6 +2185,10 @@ int ico_window_open(unsigned int gsH)
                         "the plain 3D vertex shaders\n");
     }
 #endif
+    ico_gpu_access_start(); /* Linux: the graphics device's access, one line (issue 243) */
+#if !ICO_ANDROID_BUILD && !defined(ICO_IOS)
+    backend = start_guard_window_begin(backend, window_have_backend); /* issue 243 */
+#endif
     if (!rhi_create_backend(backend)) {
         fprintf(stderr, "window: renderer backend \"%s\" is not in this build; using vulkan\n",
                 backend);
@@ -2357,10 +2224,15 @@ int ico_window_open(unsigned int gsH)
     /* the video system first, with its second try when a video driver asked
        for by name does not start (issue 244: video_start.h), then the
        controllers, in the order one SDL_Init of both takes them */
+#if !ICO_ANDROID_BUILD && !defined(ICO_IOS)
+    if (!start_guard_video_start()) { /* the order, its step and lines (issue 243) */
+#else
     if (!ico_video_start("window")) {
+#endif
         fprintf(stderr, "window: SDL_Init: %s\n", SDL_GetError());
         return -1;
     }
+
     if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) {
         fprintf(stderr, "window: SDL_Init (controllers): %s\n", SDL_GetError());
         SDL_QuitSubSystem(SDL_INIT_VIDEO);
@@ -2377,15 +2249,19 @@ int ico_window_open(unsigned int gsH)
        SDL's "auto" minimizing it (Windows, X11) */
     SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "0");
 open_window:
+    s_tryT0 = SDL_GetTicksNS(); /* this try, for the walk's time */
     /* fullscreen from the config is asked for at creation, not
        after: SDL's X11 backend then writes _NET_WM_STATE before the window
        is mapped, which KWin and gamescope honour (borderless at the desktop
        resolution; no exclusive mode) */
     ico_diag_step("window: start: creating the %s window", backend);
-    s_window = window_create(start.windowMode, WINDOW_W, WINDOW_H, SDL_WINDOWPOS_UNDEFINED,
+    /* issue 253: the display's mode where there is no window manager */
+    const IcoWindowPlace place = window_start_place(start.windowMode, WINDOW_W, WINDOW_H);
+
+    s_window = window_create(place.mode, place.w, place.h, SDL_WINDOWPOS_UNDEFINED,
                              SDL_WINDOWPOS_UNDEFINED);
-    if (start.windowMode != ICO_WINDOW_WINDOWED) {
-        WINDOW_LAST_FULL(start.windowMode);
+    if (place.mode != ICO_WINDOW_WINDOWED) {
+        WINDOW_LAST_FULL(place.mode);
     }
     if (s_window == NULL) {
         fprintf(stderr, "window: SDL_CreateWindow: %s\n", SDL_GetError());
@@ -2395,7 +2271,7 @@ open_window:
             window_sdl_end(0); /* the app starts again (window_gfx_restart.h) */
             return -1;
         }
-        if (window_fallback_backend(backendExplicit, retry, blendExplicit, &backend)) {
+        if (window_fallback_backend(backendExplicit, retry, blendExplicit, &backend, 0)) {
             goto open_window;
         }
         if (!ICO_ANDROID_BUILD && ico_gles_start_fallback(backend, window_have_backend("vulkan"),
@@ -2407,7 +2283,7 @@ open_window:
         window_sdl_end(0);
         return -1;
     }
-    window_attach(start.windowMode);
+    window_attach(place.mode);
     window_settle(s_window, &w, &h); /* Android: its size once settled (window_settle.h) */
     WINDOW_PIX_NOTE(w, h);           /* window_size_recheck compares against it */
 #if ICO_DIAG179
@@ -2424,59 +2300,9 @@ open_window:
     const int customDriver =
         rhi_backend() == RHI_BACKEND_VULKAN ? ico_gpu_driver_android_start() : 0; /* Vulkan's */
 #endif
-    /* the previous run lost the device and left its loss dump: the pass
-       that loses it, found before the game starts (once). Only on a start
-       with the player's own blending and backend: a restart step's run
-       (the fixed-function blend, or Direct3D 12 after Vulkan) would replay
-       the frame on another path than the one that lost it, and a loss it
-       reproduced would add a GPU reset to the restart chain */
-    bool bisectLost = false;
-    {
-        char logs[ICO_PATH_MAX], st[ICO_PATH_MAX + 32];
-
-        if (ico_host_logs_dir(logs, sizeof(logs)) == 0 &&
-            ico_path_join(st, sizeof(st), logs, "loss-bisect.txt") == 0) {
-            ico_diag_loss_bisect2_path(st);
-        }
-    }
-    /* the bisect's renderers replay under what the lost start ran (the
-       loss ladder's row one less than this start's: rhi_tile_rule.h), this
-       start's row back after them (diag_host.c loss_ladder_export) */
-    const unsigned lossRow = ico_diag_startup_loss_row();
-    char lossRowText[16];
-    snprintf(lossRowText, sizeof(lossRowText), "%u", lossRow > 1u ? lossRow - 1u : 0u);
-    window_setenv("ICO_LOSS_ROW", lossRow > 1u ? lossRowText : "");
-    if (retry == STARTUP_RETRY_NONE && ico_diag_loss_bisect2_pending()) {
-        /* the second level a start before left unfinished goes first; a
-           newer loss dump stays in logs */
-        if (ico_diag_loss_dump() != NULL) {
-            ico_diag_log("ico_pc: loss bisect: the unfinished one goes first; the loss dump %s "
-                         "stays in logs",
-                         ico_diag_loss_dump());
-        }
-        const int r2 =
-            ico_diag_loss_bisect2(NULL, 0, 0, 0, window_bisect_step, &rs, WINDOW_BISECT2_BUDGET_MS);
-        bisectLost = r2 == ICO_DIAG_BISECT2_LOST || r2 == ICO_DIAG_BISECT2_NOINIT;
-    } else if (ico_diag_loss_dump() != NULL) {
-        if (retry == STARTUP_RETRY_NONE) {
-            char zip[ICO_PATH_MAX + 32];
-
-            snprintf(zip, sizeof(zip), "%s", ico_diag_loss_dump());
-            bisectLost = ico_diag_loss_bisect(window_loss_bisect, &rs) == ICO_DIAG_BISECT_LOST;
-            if (bisectLost && s_bisect1.pass > 0 && s_bisect1.draws > 0) {
-                /* the pass drew: the second level narrows it to the draw,
-                   in this start (a renderer of its own a step) */
-                (void)ico_diag_loss_bisect2(zip, s_bisect1.pass, s_bisect1.draws, s_bisect1.passes,
-                                            window_bisect_step, &rs, WINDOW_BISECT2_BUDGET_MS);
-            }
-        } else {
-            ico_diag_log("ico_pc: loss bisect: not run (this start changed the blending or "
-                         "backend after the loss); the loss dump stays in logs: %s",
-                         ico_diag_loss_dump());
-        }
-    }
-    snprintf(lossRowText, sizeof(lossRowText), "%u", lossRow);
-    window_setenv("ICO_LOSS_ROW", lossRow ? lossRowText : "");
+    /* the previous run's loss dump: the bisect, once (window_loss.h) */
+    const bool bisectLost =
+        window_loss_bisect_start(retry == STARTUP_RETRY_NONE, &rs, window_setenv);
     /* the loss order's robust step: the device line says why robust
        access is on (ICO_GPU_ROBUST=1 came from ico_ini_export; the step's
        variable is forgotten above) */
@@ -2535,7 +2361,14 @@ open_window:
     /* the start-up screen from here (OpenGL's shaders are its first part) */
     window_start_begin(backend);
     start_music_wire_install(s_window); /* its music and symbol (once) */
+    /* issue 243: Automatic on a Linux desktop passes over a device that
+       draws with the processor while another API may have a graphics chip
+       (gl_switch_rule.h ico_auto_walk_next); never a renderer chosen */
+    rhi_soft_set_refused(
+        ico_auto_refuse_software(ICO_LINUX_DESKTOP_BUILD, backendExplicit, s_walk.final) != 0);
     bool up = rd_init(gsW, gsH, &rs, s_window);
+    const int softPassed = rhi_soft_take_passed(NULL, 0) ? 1 : 0;
+    rhi_soft_set_refused(false);
 #ifdef __ANDROID__
     /* not after a bisect that lost the device: the player's driver did not
        fail, it cannot make a second device in the process that lost one
@@ -2624,8 +2457,9 @@ open_window:
     if (!up) {
         SDL_DestroyWindow(s_window);
         s_window = NULL;
-        /* Automatic: no Vulkan device, or one the renderer cannot use */
-        if (window_fallback_backend(backendExplicit, retry, blendExplicit, &backend)) {
+        /* Automatic: no Vulkan device, or one the renderer cannot use, or
+           (issue 243) one that draws with the processor */
+        if (window_fallback_backend(backendExplicit, retry, blendExplicit, &backend, softPassed)) {
             goto open_window;
         }
         window_stall_gpu_close(); /* a sampler a failed open started */
@@ -2642,6 +2476,10 @@ open_window:
 #endif
     /* Apply's switch back to the start's choice (window_switch.c) */
     ico_window_switch_started(backendExplicit, backend);
+#if !ICO_ANDROID_BUILD && !defined(ICO_IOS)
+    start_guard_up(SDL_GetCurrentVideoDriver(), backend); /* the note when the API was changed */
+#endif
+    window_soft_start(backend); /* issue 243: a device that draws with the processor */
     if (rhi_backend() == RHI_BACKEND_OPENGL_ES) {
         window_gles_up(s_window); /* its context's and pacing's lines */
     }
@@ -2946,6 +2784,7 @@ open_window:
     /* the Window mode row shows what the window is, not the
        option (the window manager can refuse or change it) */
     ui_settings_set_window_mode_query(window_mode_now);
+    ui_settings_set_window_mode_fixed(window_place_display_only()); /* issue 253 */
     /* Display > Texture pack says "None installed" without one */
     ui_settings_set_texture_pack_count(texpack_count);
 #if !defined(__ANDROID__) && !defined(__APPLE__)
@@ -2968,6 +2807,7 @@ open_window:
     ui_settings_set_disc_handler(ico_host_disc_archive_present);
     /* Main > Save a picture for a bug report (above Developer mode, always shown) */
     ui_settings_set_frame_dump_handler(report_picture_arm);
+    dumps_folder_tell(); /* the folder its texts and F12's notice name */
 #if ICO_RC_TOOLS && defined(__ANDROID__)
     /* Main > Share a bug report, below it: an rc build on a phone alone */
     ui_settings_set_share_report_handler(share_report_arm);
@@ -3372,6 +3212,9 @@ static void toggle_fullscreen(void)
     IcoVideoOptions o;
     const int now = window_mode_now();
 
+    if (window_place_display_only()) {
+        return; /* issue 253: the option is left alone */
+    }
     ico_video_get(&o);
     /* from what the window is, so a refused or WM-made change never needs
        two presses */
@@ -3605,7 +3448,9 @@ static void window_fullscreen_event(int entered)
     /* fullscreen entered makes the option Fullscreen; left
        turns Fullscreen into Windowed.  A requested Borderless is left alone:
        it is what a fullscreen window becomes when asked to be borderless. */
-    if (s_fullscreen && o.windowMode != ICO_WINDOW_FULLSCREEN) {
+    if (window_place_display_only()) {
+        /* issue 253: the option keeps what the player set */
+    } else if (s_fullscreen && o.windowMode != ICO_WINDOW_FULLSCREEN) {
         o.windowMode = ICO_WINDOW_FULLSCREEN;
         ico_video_set(&o);
     } else if (!s_fullscreen && o.windowMode == ICO_WINDOW_FULLSCREEN) {
@@ -5172,6 +5017,8 @@ void window_pace_log(Uint64 now)
         s_pres.statAt = now;
         s_pres.statPresents = s_pres.statFrames = s_pres.statVsyncs = s_pres.statResyncs = 0;
         s_pres.statDropped = 0;
+        s_pres.statKept = 0;
+        s_pres.statKeptNs = 0;
         s_pres.statSkipLate = s_pres.statSkipSlow = 0;
         s_pres.statFrameNo = rd_frame_number();
         s_pres.statMovie = rd_video_presents(&s_pres.statMovieFail);
@@ -5320,7 +5167,8 @@ void window_pace_log(Uint64 now)
         "window: %u presents, %u movie presents%s and %u game frames (%u frame numbers) in "
         "%.1f s: %.1f "
         "presented fps, %.1f game fps; %u vsyncs (%.1f Hz simulated), %u resyncs dropping "
-        "%.0f ms; skipped %u presents (late %u, slow %u)%s%s; longest replay on the render "
+        "%.0f ms (%u kept: behind by the pictures' reads, at most %.0f ms over the limit, run off, not "
+        "dropped); skipped %u presents (late %u, slow %u)%s%s; longest replay on the render "
         "thread alone %.1f ms of %u, %u over their interval; %u steps over %.1f ms; "
         "framerate %s%s, present "
         "%s%s, display %.2f Hz (%.3f presents a refresh), window %dx%d%s; step late max %.1f "
@@ -5328,10 +5176,11 @@ void window_pace_log(Uint64 now)
         s_pres.statPresents, movie - s_pres.statMovie, movieFailed, s_pres.statFrames,
         ico_count_since(fn, s_pres.statFrameNo), sec, s_pres.statPresents / sec,
         s_pres.statFrames / sec, s_pres.statVsyncs, s_pres.statVsyncs / sec, s_pres.statResyncs,
-        (double)s_pres.statDropped / 1e6, s_pres.statSkipLate + s_pres.statSkipSlow,
-        s_pres.statSkipLate, s_pres.statSkipSlow, ow, budget, maxMs, replays, s_perf.ph.over,
-        s_pres.slowSteps, slowStepMsNow, ico_video_framerate_name(s_pres.framerate, fr, sizeof(fr)),
-        held, rhi_present_mode_name(), images, dm != NULL ? (double)dm->refresh_rate : 0.0,
+        (double)s_pres.statDropped / 1e6, s_pres.statKept, (double)s_pres.statKeptNs / 1e6,
+        s_pres.statSkipLate + s_pres.statSkipSlow, s_pres.statSkipLate, s_pres.statSkipSlow, ow,
+        budget, maxMs, replays, s_perf.ph.over, s_pres.slowSteps, slowStepMsNow,
+        ico_video_framerate_name(s_pres.framerate, fr, sizeof(fr)), held, rhi_present_mode_name(),
+        images, dm != NULL ? (double)dm->refresh_rate : 0.0,
         dm != NULL && dm->refresh_rate > 1.0f ? s_pres.statPresents / sec / dm->refresh_rate : 0.0,
         pw, ph, window_fullscreen() ? " fullscreen" : "", (double)s_pres.lateMaxNs / 1e6,
         s_pres.pumpMaxMs, lock, hint);
@@ -5381,6 +5230,8 @@ void window_pace_log(Uint64 now)
     s_pres.statAt = now;
     s_pres.statPresents = s_pres.statFrames = s_pres.statVsyncs = s_pres.statResyncs = 0;
     s_pres.statDropped = 0;
+    s_pres.statKept = 0;
+    s_pres.statKeptNs = 0;
     s_pres.statSkipLate = s_pres.statSkipSlow = 0;
     s_pres.statFrameNo = fn;
     s_pres.statMovie = movie;
@@ -5622,6 +5473,7 @@ void ico_window_close(void)
     set_capture(ICO_CAPTURE_OFF);
     ico_input_sdl_shutdown();
     ui_settings_set_window_mode_query(NULL);
+    ui_settings_set_window_mode_fixed(0);
     ui_settings_set_texture_pack_count(NULL);
     ui_settings_set_touch_query(NULL);
     ui_settings_set_light_query(NULL);
@@ -5798,4 +5650,18 @@ static void checks_end(void)
         s_checks.on = 0;
         window_start_end_segment(START_SEG_CHECKS);
     }
+}
+
+/* window_loss.c's way to the start-up screen's two functions above (the loss
+   bisect shows the same screen): forwards, so that the functions themselves
+   stay this file's statics under their v0.12.6 names */
+int window_pipeline_progress(void *ctx, uint32_t done, uint32_t total)
+{
+    return pipeline_progress(ctx, done, total);
+}
+
+int window_progress_present_notes(const char *title, const char *phase, int pct, int allowCancel,
+                                  const char *note0, const char *note1)
+{
+    return progress_present_notes(title, phase, pct, allowCancel, note0, note1);
 }

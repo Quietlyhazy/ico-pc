@@ -14,6 +14,9 @@
 #include "audio_sdl_hints.h"
 #include "start_screen.h"
 
+/* the volumes are held in thousandths (atomics) */
+#define VOL_Q 1000
+
 /* --- SDL's output --------------------------------------------------------------- */
 
 static int sdl_up(void)
@@ -116,7 +119,10 @@ static struct {
     int stopLogged; /* the session's stop line is out */
     int failed;     /* a read error or no device: not tried again this start */
     int sessions;   /* streams opened */
-    char lastStop[96], lastStart[256];
+    /* the start line: its fixed words and numbers are about 250
+       characters, the track's path is cut at 96 and the disc's name at 48
+       (StartMusicHostStats.lastStart has the same room) */
+    char lastStop[96], lastStart[512];
     /* main thread */
     SDL_Thread *worker;
     void *mounted; /* the source's mount for the worker (main thread's) */
@@ -172,6 +178,23 @@ static struct {
     int opening, symShown;
     /* main thread: the worker left running at the window's close */
     int left;
+    /* a change session (start_music_host_change_begin .. _end): open, how
+       many began, the game's output paused by it and since when */
+    int change, changes, gamePaused;
+    Uint64 pausedAtNs;
+    /* atomics: the game's Master and Music volumes ([audio] volume and
+       music) in thousandths, read from the config at each session's begin
+       (main thread); the worker plays under them */
+    int masterQ, musicQ;
+    /* the finish sound.  Under m: endingAtMs the bar's finish (the music's
+       clock), gongLoaded the session's (1 rendered, -1 none, 0 not tried),
+       gongOver (played out, left out or none: nothing more will sound),
+       gongPlays, gongSkipped, gongFrames, gongClipped for the stats; tail:
+       the release left the worker to play it out (no quit asked); cutNow:
+       whatever sounds is cut over START_MUSIC_CUT_MS (the window's close) */
+    double endingAtMs;
+    int gongLoaded, gongOver, gongPlays, gongSkipped, gongFrames, gongClipped;
+    int tail, cutNow;
 } s_m;
 
 /* the clock and the wait (the wiring's for a test, else SDL's; at the end) */
@@ -230,6 +253,11 @@ static void save_pending(void);
 static int on_main(void);
 static void finish_worker(int waitMs);
 static void publish_symbol(void);
+static void session_line(const char *when);
+static int load_gong(const StartMusicTrack *t, StartGong *gong);
+static double vol_master(void);
+static double vol_music(void);
+static void vol_read(void);
 
 /* the cut's helpers (at the end) */
 static void ring_keep(int16_t *ring, uint64_t *ringPut, const int16_t *frames, int n);
@@ -251,9 +279,19 @@ static int SDLCALL worker_main(void *arg)
     int16_t *ring = NULL;
     uint64_t ringPut = 0;
     int cutDone = 0, draining = 0;
-    double level = 0.0;
+    /* the finish sound: rendered (1), none (-1) or not tried; its play */
+    StartGong gong;
+    StartGongPlay play;
+    int gongState = 0, gongBegun = 0, gongSkipped = 0, gongOn = 0, gongReported = 0;
+    double gongAtMs = 0.0;
+    int inChange;
 
     (void)arg;
+    memset(&gong, 0, sizeof(gong));
+    memset(&play, 0, sizeof(play));
+    SDL_LockMutex(s_m.m);
+    inChange = s_m.change; /* this worker's session, for its lines */
+    SDL_UnlockMutex(s_m.m);
     /* normal priority: a few hundred microseconds a 60 ms queue, and the
        toggle's and the stop's effect waits for this thread, not for the
        main one (a low priority starves behind the start's busy threads) */
@@ -261,7 +299,8 @@ static int SDLCALL worker_main(void *arg)
     why[0] = '\0';
     for (;;) {
         double now = now_ms();
-        int streaming, phase, quit, cut, ending, setting;
+        int streaming, phase, quit, cut, ending, setting, sounding;
+        double endingAt;
 
         apply_toggles(now); /* the filter's toggles, without the main thread */
         SDL_LockMutex(s_m.m);
@@ -269,13 +308,54 @@ static int SDLCALL worker_main(void *arg)
         streaming = start_music_state_streaming(&s_m.st);
         phase = s_m.st.phase;
         quit = s_m.workerQuit;
-        cut = s_m.st.cut;
+        cut = s_m.st.cut || s_m.cutNow;
         ending = s_m.st.ending;
         setting = s_m.st.setting;
+        endingAt = s_m.endingAtMs;
         publish_symbol();
         SDL_UnlockMutex(s_m.m);
         if (quit && stream == NULL) {
             break;
+        }
+        if (ending && setting && gongState == 1 && !gongBegun && !gongSkipped && !quit && !cut) {
+            /* the bar has finished: the finish sound from the next chunk
+               queued, unless this reader comes to it too late (it was busy
+               with the disc or the device's open) */
+            if (now - endingAt <= START_GONG_LATE_MS) {
+                start_gong_play_begin(&play, &gong);
+                gongBegun = 1;
+                gongAtMs = now;
+                SDL_LockMutex(s_m.m);
+                s_m.gongPlays++;
+                SDL_UnlockMutex(s_m.m);
+            } else {
+                gongSkipped = 1;
+                SDL_LockMutex(s_m.m);
+                s_m.gongSkipped++;
+                s_m.gongOver = 1;
+                SDL_UnlockMutex(s_m.m);
+                fprintf(stderr,
+                        "audio: start-up finish sound: left out (its reader was ready %.0f ms "
+                        "after the bar finished, past the %.0f ms allowed)\n",
+                        now - endingAt, START_GONG_LATE_MS);
+            }
+        }
+        gongOn = gongBegun && !start_gong_play_done(&play) && !cutDone;
+        sounding = streaming || gongOn;
+        if (gongBegun && !gongOn && !gongReported) {
+            /* the finish sound has been queued to its end (or cut) */
+            gongReported = 1;
+            SDL_LockMutex(s_m.m);
+            s_m.gongOver = 1;
+            s_m.gongFrames = play.at;
+            s_m.gongClipped = play.clipped;
+            SDL_UnlockMutex(s_m.m);
+            fprintf(stderr,
+                    "audio: start-up finish sound: played %.2f s of %.2f s%s, begun %.0f ms "
+                    "after the bar finished%s\n",
+                    (double)play.at / t.pitch, (double)gong.frames / t.pitch,
+                    play.at < gong.frames ? " (cut)" : "", gongAtMs - endingAt,
+                    play.clipped != 0 ? "; some samples were held to full scale" : "");
         }
         if (d == NULL && (setting || streaming)) {
             /* the track opened (DATA.DF's directory, the record) once the
@@ -299,10 +379,18 @@ static int SDLCALL worker_main(void *arg)
                 goto end;
             }
             start_music_decoder_init(d, &t, read, user);
-            level = start_music_level(s_m.w.master, s_m.w.music);
+            /* the finish sound, rendered at the track's rate (its bank read
+               here, before the stream opens: nothing is read at the bar's
+               finish); a disc without it plays none */
+            gongState = load_gong(&t, &gong);
+            SDL_LockMutex(s_m.m);
+            s_m.gongLoaded = gongState;
+            s_m.gongOver = gongState != 1;
+            SDL_UnlockMutex(s_m.m);
             continue; /* the state again: time passed in the reads */
         }
-        if (d != NULL && stream == NULL && streaming && phase != SM_FADE_OUT && !quit) {
+        if (d != NULL && stream == NULL && ((streaming && phase != SM_FADE_OUT) || gongOn) &&
+            !quit) {
             /* opened with no lock held (a device's open may take seconds,
                or not return: a draw, the filter and the release never wait
                for it); a release meanwhile is seen after it, and what was
@@ -332,15 +420,16 @@ static int SDLCALL worker_main(void *arg)
             s_m.stopLogged = 0;
             s_m.playedS = 0.0;
             snprintf(s_m.lastStart, sizeof(s_m.lastStart),
-                     "%s (adpcmFile row %d of %s), %d Hz, %d channel%s, looping from %.1f s to "
-                     "%.1f s (sectors %u to %u), level %.1f %% of full scale (%.0f %% at Master "
-                     "%.0f %% and Music %.0f %%)",
+                     "Heal: %.96s (adpcmFile row %d of %.48s), %d Hz, %d "
+                     "channel%s, looping from %.1f s to %.1f s (sectors %u to %u), level %.1f %% "
+                     "of full scale (the game's own level at Master %.0f %% and Music %.0f %%)%s",
                      t.path, t.row, what, t.pitch, t.channels, t.channels == 1 ? "" : "s",
                      (double)(t.loopStart / START_MUSIC_SECTOR) * sector_s(&t),
                      (double)(t.pass / START_MUSIC_SECTOR) * sector_s(&t),
                      (unsigned)(t.loopStart / START_MUSIC_SECTOR),
-                     (unsigned)(t.pass / START_MUSIC_SECTOR), level * 100.0,
-                     START_MUSIC_LEVEL * 100.0, s_m.w.master * 100.0, s_m.w.music * 100.0);
+                     (unsigned)(t.pass / START_MUSIC_SECTOR),
+                     start_music_level(vol_master(), vol_music()) * 100.0, vol_master() * 100.0,
+                     vol_music() * 100.0, streaming ? "" : "; opened for the finish sound alone");
             SDL_UnlockMutex(s_m.m);
             fprintf(stderr, "audio: start-up music: %s\n", s_m.lastStart);
         }
@@ -358,30 +447,41 @@ static int SDLCALL worker_main(void *arg)
             const int target = t.pitch * START_MUSIC_QUEUE_MS / 1000;
             int q = s_m.out->queued(stream);
 
-            if (streaming && !cutDone) {
+            if (sounding && !cutDone) {
                 draining = 0; /* on again during a fade out: no close */
             }
-            while (streaming && !cutDone && q < target) {
+            while (sounding && !cutDone && q < target) {
                 const double t0 = now + (double)q * 1000.0 / t.pitch;
                 const double t1 = t0 + (double)START_MUSIC_CHUNK_FRAMES * 1000.0 / t.pitch;
+                /* the game's level under the session's volumes */
+                const double lv = start_music_level(vol_master(), vol_music());
                 double g0, g1;
 
                 SDL_LockMutex(s_m.m);
                 g0 = start_music_state_gain(&s_m.st, t0);
                 g1 = start_music_state_gain(&s_m.st, t1);
-                quit = s_m.workerQuit && !s_m.st.cut;
+                quit = s_m.workerQuit && !(s_m.st.cut || s_m.cutNow);
                 SDL_UnlockMutex(s_m.m);
                 if (quit) {
                     break;
                 }
-                if (start_music_decode(d, chunk, START_MUSIC_CHUNK_FRAMES) < 0) {
+                if (!streaming) {
+                    /* the finish sound alone: over silence */
+                    memset(chunk, 0, sizeof(chunk));
+                } else if (start_music_decode(d, chunk, START_MUSIC_CHUNK_FRAMES) < 0) {
                     stop_line("read error: the stream could not be read on");
                     SDL_LockMutex(s_m.m);
                     s_m.failed = 1;
                     SDL_UnlockMutex(s_m.m);
                     goto end;
+                } else {
+                    start_music_apply_gain(chunk, START_MUSIC_CHUNK_FRAMES, lv * g0, lv * g1);
                 }
-                start_music_apply_gain(chunk, START_MUSIC_CHUNK_FRAMES, level * g0, level * g1);
+                if (gongOn) {
+                    start_gong_mix(&play, chunk, START_MUSIC_CHUNK_FRAMES, lv);
+                    gongOn = !start_gong_play_done(&play);
+                    sounding = streaming || gongOn;
+                }
                 ring_keep(ring, &ringPut, chunk, START_MUSIC_CHUNK_FRAMES);
                 if (s_m.out->put(stream, chunk, START_MUSIC_CHUNK_FRAMES) != 0) {
                     stop_line("no audio device: the stream refused the music");
@@ -391,12 +491,14 @@ static int SDLCALL worker_main(void *arg)
                     goto end;
                 }
                 q += START_MUSIC_CHUNK_FRAMES;
-                frames += START_MUSIC_CHUNK_FRAMES;
+                if (streaming) {
+                    frames += START_MUSIC_CHUNK_FRAMES;
+                }
                 SDL_LockMutex(s_m.m);
                 s_m.playedS = (double)frames / t.pitch;
                 SDL_UnlockMutex(s_m.m);
             }
-            if ((!streaming || cutDone || quit) && !draining) {
+            if ((!sounding || cutDone || quit) && !draining) {
                 /* the last sound is put: flushed so the stream can play it
                    to its end (a resampling stream holds its last frames
                    back otherwise, and its queue never empties), closed once
@@ -423,14 +525,15 @@ static int SDLCALL worker_main(void *arg)
                 } else if (phase == SM_OFF) {
                     stop_line("turned off");
                 } else if (ending) {
-                    stop_line("faded out: the game's start is next");
+                    stop_line(inChange ? "faded out: the change of graphics is ending"
+                                       : "faded out: the game's start is next");
                 }
                 if (cutDone || quit || phase == SM_DONE) {
                     break;
                 }
                 /* turned off: this worker stays, silent, for an On again */
             }
-        } else if (!streaming && phase == SM_DONE) {
+        } else if (!sounding && phase == SM_DONE) {
             break;
         }
         SDL_LockMutex(s_m.m);
@@ -456,7 +559,19 @@ end:
     }
     free(d);
     free(ring);
+    if (gongBegun && !gongReported) {
+        fprintf(stderr,
+                "audio: start-up finish sound: played %.2f s of %.2f s (cut: its reader was "
+                "stopped)\n",
+                (double)play.at / t.pitch, (double)gong.frames / t.pitch);
+    }
+    start_gong_free(&gong);
     SDL_LockMutex(s_m.m);
+    s_m.gongOver = 1;
+    if (gongBegun) {
+        s_m.gongFrames = play.at;
+        s_m.gongClipped = play.clipped;
+    }
     s_m.workerDone = 1;
     SDL_BroadcastCondition(s_m.cv);
     SDL_UnlockMutex(s_m.m);
@@ -490,6 +605,7 @@ static void reap_worker(void)
     if (done) {
         SDL_WaitThread(s_m.worker, NULL);
         s_m.worker = NULL;
+        s_m.tail = 0;
     }
 }
 
@@ -514,10 +630,11 @@ static void start_worker(void)
     if (!want) {
         return;
     }
-    if (!s_m.audioUp) {
+    if (!s_m.audioUp && !s_m.change) {
         /* the game's own device hints before SDL's audio starts and the
            first open: the physical device keeps the period of its first
-           open, which may be this one (audio_sdl_hints.h) */
+           open, which may be this one (audio_sdl_hints.h); a change
+           session plays on SDL's audio as the game keeps it up */
         ico_audio_sdl_device_hints();
         if (s_m.out->up() != 0) {
             fprintf(stderr, "audio: start-up music: no sound (%s)\n", SDL_GetError());
@@ -534,6 +651,10 @@ static void start_worker(void)
     SDL_LockMutex(s_m.m);
     s_m.workerDone = 0;
     s_m.workerQuit = 0;
+    s_m.cutNow = 0;
+    s_m.tail = 0;
+    s_m.gongLoaded = 0;
+    s_m.gongOver = 0;
     SDL_UnlockMutex(s_m.m);
     s_m.worker = SDL_CreateThread(worker_main, "ico-start-music", NULL);
     if (s_m.worker == NULL) {
@@ -890,6 +1011,8 @@ static void shown(void)
         start_music_state_init(&s_m.st, s_m.w.setting != NULL ? s_m.w.setting() : 1,
                                s_m.w.possible);
         s_m.stateInited = 1;
+        vol_read();
+        session_line(s_m.change ? "the change of graphics" : "the start");
         __atomic_store_n(&s_m.wantOn, s_m.st.setting, __ATOMIC_RELEASE);
         if (s_m.endingSeen) {
             start_music_state_ending(&s_m.st, now); /* the screen stays silent */
@@ -904,21 +1027,28 @@ static void shown(void)
     if (!s_m.w.possible || s_m.endingSeen) {
         return; /* no symbol, no toggle and no music from here (game next) */
     }
-    filter_on();
-    pads_open();
+    if (!s_m.change) {
+        /* the symbol's toggle: the start's screen only */
+        filter_on();
+        pads_open();
+    }
     poll();
 }
 
-/* the music ended for good, without waiting: silent (a stream still
-   sounding cut to START_MUSIC_CUT_MS by its worker, which then closes it and
-   ends), the filter off, the pads closed, the setting written; a worker
-   that has ended joined now (its mount given back, SDL's audio down), one
-   still ending joined later (finish_worker: the screen's hidden event, the
-   window's close); the time it took logged (main thread) */
-static void release_with(const char *why)
+/* the music ended for good, without waiting: the filter off, the pads
+   closed, the setting written.  With keepTail and the
+   finish sound due or playing (the bar finished, the music On, the gong
+   rendered and not over), the worker is left to play it and the fade out
+   to their end, then closes its stream and ends on its own.  Otherwise
+   silent: a stream still sounding cut to START_MUSIC_CUT_MS by its worker,
+   which then closes it and ends.  A worker that has ended joined now (its
+   mount given back, SDL's audio down), one still ending joined later
+   (finish_worker: the screen's hidden event, the game's sound start, the
+   next change, the window's close); the time it took logged (main thread) */
+static void release_with(const char *why, int keepTail)
 {
     const Uint64 t0 = SDL_GetTicksNS();
-    int done = 1, setting = 0, shownBefore = 0, disc = 0, cut = 0, wasOpen;
+    int done = 1, setting = 0, shownBefore = 0, disc = 0, cut = 0, wasOpen, tail = 0;
     double ms;
 
     if (!s_m.installed || s_m.released) {
@@ -929,17 +1059,24 @@ static void release_with(const char *why)
     s_m.released = 1; /* under m: the worker's publish_symbol reads it */
     wasOpen = s_m.streamOpen;
     snprintf(s_m.releaseWhy, sizeof(s_m.releaseWhy), "%s", why);
+    done = s_m.worker == NULL || s_m.workerDone;
+    tail = keepTail && !done && s_m.stateInited && s_m.st.ending && s_m.st.setting &&
+           s_m.gongLoaded == 1 && !s_m.gongOver && !s_m.workerQuit;
     if (s_m.stateInited) {
-        cut = start_music_state_cut(&s_m.st, now_ms());
+        if (!tail) {
+            cut = start_music_state_cut(&s_m.st, now_ms());
+        }
         setting = s_m.st.setting;
         shownBefore = s_m.st.shown;
         disc = s_m.st.discKnown;
     }
-    s_m.workerQuit = 1;
-    done = s_m.worker == NULL || s_m.workerDone;
+    if (!tail) {
+        s_m.workerQuit = 1;
+    }
     __atomic_store_n(&s_m.symShown, 0, __ATOMIC_RELEASE);
     SDL_BroadcastCondition(s_m.cv);
     SDL_UnlockMutex(s_m.m);
+    s_m.tail = tail;
     if (done) {
         finish_worker(0);
     } else {
@@ -964,17 +1101,29 @@ static void release_with(const char *why)
     SDL_LockMutex(s_m.m);
     s_m.releaseMs = ms;
     SDL_UnlockMutex(s_m.m);
-    fprintf(stderr, "audio: start-up music: released in %.1f ms (%s)\n", ms,
+    fprintf(stderr, "audio: start-up music: released in %.1f ms (%s%s)\n", ms,
             done             ? "silent already, its reader joined"
+            : tail           ? "the finish sound still playing: its reader plays it out, closes "
+                               "its stream and is joined "
             : wasOpen && cut ? "the music still sounding: cut over 5 ms by its reader, which "
-                               "closes its stream and is joined at the first frame"
-            : wasOpen        ? "silent, its reader closing its stream; joined at the first frame"
-                             : "silent, its reader ending; joined at the first frame");
+                               "closes its stream and is joined "
+            : wasOpen        ? "silent, its reader closing its stream; joined "
+                             : "silent, its reader ending; joined ",
+            done         ? ""
+            : s_m.change ? "at the next change or the exit"
+            : tail       ? "later"
+                         : "at the first frame");
 }
 
 static void release_for_game(void)
 {
-    release_with("the screen ended: the game's sound starts");
+    if (s_m.installed && s_m.released) {
+        /* released already (the screen's hidden event came first): a
+           reader that has ended since is joined here, none waited for */
+        finish_worker(0);
+        return;
+    }
+    release_with("the screen ended: the game's sound starts", 1);
 }
 
 static void game_next(void); /* at the end */
@@ -982,12 +1131,19 @@ static void game_next(void); /* at the end */
 static void on_screen(int event, int mode, void *user)
 {
     (void)user;
-    if (mode != START_MODE_START) {
+    if (mode == START_MODE_CHANGE) {
+        /* a change's screen: only inside a change session ("Changing the
+           graphics"); its end is start_music_host_change_end, so its hidden
+           event (a switch back opens another) ends nothing */
+        if (!s_m.change || s_m.released || event == START_EVENT_HIDDEN) {
+            return;
+        }
+    } else if (mode != START_MODE_START || s_m.change) {
         return;
     }
     if (event == START_EVENT_HIDDEN) {
         /* the game's first frame: anything left of the music ends here */
-        release_with("the screen ended");
+        release_with("the screen ended", 1);
         finish_worker(0); /* not waited for at the first frame: the close joins one still ending */
         return;
     }
@@ -1037,6 +1193,11 @@ void start_music_host_stats(StartMusicHostStats *out)
     out->on = __atomic_load_n(&s_m.wantOn, __ATOMIC_ACQUIRE);
     out->saves = s_m.saves;
     out->joinedLater = s_m.joinLater;
+    out->changes = s_m.changes;
+    out->inChange = s_m.change;
+    out->master = __atomic_load_n(&s_m.masterQ, __ATOMIC_ACQUIRE);
+    out->music = __atomic_load_n(&s_m.musicQ, __ATOMIC_ACQUIRE);
+    out->tail = s_m.tail;
     if (s_m.m != NULL) {
         SDL_LockMutex(s_m.m);
         out->streamOpen = s_m.streamOpen;
@@ -1048,6 +1209,11 @@ void start_music_host_stats(StartMusicHostStats *out)
         out->cutFrames = s_m.cutFrames;
         out->ending = s_m.endingSeen;
         out->workerDone = s_m.worker != NULL && s_m.workerDone;
+        out->gongLoaded = s_m.gongLoaded;
+        out->gongPlays = s_m.gongPlays;
+        out->gongSkipped = s_m.gongSkipped;
+        out->gongFrames = s_m.gongFrames;
+        out->gongClipped = s_m.gongClipped;
         snprintf(out->lastStop, sizeof(out->lastStop), "%s", s_m.lastStop);
         snprintf(out->lastStart, sizeof(out->lastStart), "%s", s_m.lastStart);
         SDL_UnlockMutex(s_m.m);
@@ -1057,7 +1223,7 @@ void start_music_host_stats(StartMusicHostStats *out)
 void start_music_host_reset(void)
 {
     if (s_m.installed && !s_m.released) {
-        release_with("reset");
+        release_with("reset", 0);
     }
     if (s_m.installed) {
         finish_worker(START_MUSIC_CLOSE_WAIT_MS);
@@ -1093,6 +1259,9 @@ static void game_next(void)
 
     apply_toggles(now_ms());
     SDL_LockMutex(s_m.m);
+    if (!s_m.endingSeen) {
+        s_m.endingAtMs = now_ms(); /* the bar's finish: the finish sound is due */
+    }
     s_m.endingSeen = 1;
     sounding = s_m.streamOpen && start_music_state_gain(&s_m.st, now_ms()) > 0.0;
     if (s_m.stateInited) {
@@ -1170,7 +1339,9 @@ static int cut_ramp(void *stream, const int16_t *ring, uint64_t ringPut, int pit
 void start_music_host_end(void)
 {
     if (s_m.installed && !s_m.released) {
-        release_with("the start was stopped");
+        release_with(s_m.change ? "the game was closed during the change of graphics"
+                                : "the start was stopped",
+                     0);
     }
     if (s_m.installed) {
         /* SDL quits after this: the worker may still hold its stream, so it
@@ -1235,7 +1406,10 @@ static void save_pending(void)
    audio down; one still running past a waitMs above 0 (the window's close)
    is left running: detached, its mount and SDL's audio left to the
    process's end (start_music_host_left), as out_sdl.c open_abandon leaves
-   the game's own open */
+   the game's own open.  A worker the release left to play the finish sound
+   out (tail) is not asked to end by a call that does not wait; one that
+   waits (the window's close, a test's reset) cuts whatever still sounds
+   over START_MUSIC_CUT_MS */
 static void finish_worker(int waitMs)
 {
     if (s_m.worker != NULL) {
@@ -1243,7 +1417,12 @@ static void finish_worker(int waitMs)
         int done;
 
         SDL_LockMutex(s_m.m);
-        s_m.workerQuit = 1;
+        if (waitMs > 0 || !s_m.tail) {
+            s_m.workerQuit = 1;
+            if (waitMs > 0) {
+                s_m.cutNow = 1;
+            }
+        }
         SDL_BroadcastCondition(s_m.cv);
         while (!s_m.workerDone) {
             /* the clock read once a turn: a second read past the end made
@@ -1282,6 +1461,7 @@ static void finish_worker(int waitMs)
         }
         SDL_WaitThread(s_m.worker, NULL);
         s_m.worker = NULL;
+        s_m.tail = 0;
     }
     if (s_m.left) {
         return;
@@ -1298,7 +1478,8 @@ static void finish_worker(int waitMs)
    without the lock) */
 static void publish_symbol(void)
 {
-    const int v = s_m.stateInited && !s_m.released ? start_music_state_symbol(&s_m.st) : 0;
+    const int v =
+        s_m.stateInited && !s_m.released && !s_m.change ? start_music_state_symbol(&s_m.st) : 0;
 
     __atomic_store_n(&s_m.symShown, v, __ATOMIC_RELEASE);
 }
@@ -1306,6 +1487,164 @@ static void publish_symbol(void)
 int start_music_host_left(void)
 {
     return s_m.left;
+}
+
+/* --- a change of graphics (start_music_host_change_begin, _end) --------------------- */
+
+/* the session's line: the level and whether it may sound (main thread,
+   under m) */
+static void session_line(const char *when)
+{
+    fprintf(stderr,
+            "audio: start-up music for %s: Heal and the finish sound at %.1f %% of full scale "
+            "(the game's own level under Master volume %.0f %% and Music volume %.0f %%)%s\n",
+            when, start_music_level(vol_master(), vol_music()) * 100.0, vol_master() * 100.0,
+            vol_music() * 100.0,
+            !s_m.st.possible  ? ", silent (no sound output)"
+            : !s_m.st.setting ? ", silent ([audio] start_music is Off)"
+                              : "");
+}
+
+/* a volume as the output applies it: held to 0..1, NaN as 0 */
+static double unit01(double v)
+{
+    if (!(v > 0.0)) {
+        return 0.0;
+    }
+    return v < 1.0 ? v : 1.0;
+}
+
+/* the Master and Music volumes the music plays under, 0..1 (any thread) */
+static double vol_master(void)
+{
+    return (double)__atomic_load_n(&s_m.masterQ, __ATOMIC_ACQUIRE) / (double)VOL_Q;
+}
+
+static double vol_music(void)
+{
+    return (double)__atomic_load_n(&s_m.musicQ, __ATOMIC_ACQUIRE) / (double)VOL_Q;
+}
+
+/* main thread, at a session's begin: [audio] volume and music as the
+   config has them now (the wiring's; 100 % without one), so a change of
+   graphics plays under the volumes Options has set since the start */
+static void vol_read(void)
+{
+    const double master = unit01(s_m.w.master != NULL ? s_m.w.master() : 1.0);
+    const double music = unit01(s_m.w.music != NULL ? s_m.w.music() : 1.0);
+
+    __atomic_store_n(&s_m.masterQ, (int)(master * (double)VOL_Q + 0.5), __ATOMIC_RELEASE);
+    __atomic_store_n(&s_m.musicQ, (int)(music * (double)VOL_Q + 0.5), __ATOMIC_RELEASE);
+}
+
+/* on the worker: the finish sound from the source's bank, rendered at the
+   track's rate into gong: 1, or -1 with one line saying why none plays */
+static int load_gong(const StartMusicTrack *t, StartGong *gong)
+{
+    StartGongBank bank;
+    StartGongInfo info;
+    char why[200];
+    int ok = 0;
+
+    if (s_m.w.source == NULL || s_m.w.source->gong == NULL) {
+        return -1; /* none wired: nothing to say */
+    }
+    memset(&bank, 0, sizeof(bank));
+    why[0] = '\0';
+    if (s_m.w.source->gong(s_m.mounted, &bank, why, sizeof(why)) == 0 &&
+        start_gong_parse(bank.hd, bank.hdSize, bank.bd, bank.bdSize, bank.prog, bank.tone, &info,
+                         why, sizeof(why)) == 0 &&
+        start_gong_render(&info, bank.bd, bank.bdSize, t->pitch, gong, why, sizeof(why)) == 0) {
+        ok = 1;
+        fprintf(stderr,
+                "audio: start-up finish sound: %s: %d note%s, %.2f s at %d Hz%s, its peak %.0f %% "
+                "of the music's level\n",
+                bank.from[0] != '\0' ? bank.from : "the source's bank", info.notes,
+                info.notes == 1 ? "" : "s", (double)gong->frames / gong->rate, gong->rate,
+                info.later > 0 ? " (its later notes left out)"
+                : gong->cut    ? " (ended early)"
+                               : "",
+                START_GONG_PEAK * 100.0);
+    } else {
+        fprintf(stderr, "audio: start-up finish sound: none (%s%s%s)\n",
+                bank.from[0] != '\0' ? bank.from : "", bank.from[0] != '\0' ? ": " : "",
+                why[0] != '\0' ? why : "the disc has none");
+    }
+    free(bank.hd);
+    free(bank.bd);
+    return ok ? 1 : -1;
+}
+
+void start_music_host_change_begin(void)
+{
+    int free_;
+
+    if (!s_m.installed) {
+        return;
+    }
+    if (s_m.change) {
+        start_music_host_change_end(); /* never two at once */
+    }
+    if (!s_m.released) {
+        /* the start's screen still up: not a change during play */
+        release_with("a change of graphics began", 0);
+    }
+    /* the last session's reader (the start's or a change's) joined when it
+       has ended, its mount given back and the start's SDL audio down; one
+       still ending keeps this change silent (one reader at a time) */
+    finish_worker(0);
+    free_ = s_m.worker == NULL && !s_m.left;
+    if (s_m.w.pause_game != NULL) {
+        s_m.w.pause_game(1);
+        s_m.gamePaused = 1;
+        s_m.pausedAtNs = SDL_GetTicksNS();
+        fprintf(stderr, "audio: the game's sound paused for the change of graphics\n");
+    }
+    SDL_LockMutex(s_m.m);
+    s_m.change = 1;
+    s_m.changes++;
+    s_m.released = 0;
+    s_m.endingSeen = 0;
+    s_m.failed = 0;
+    s_m.stopLogged = 0;
+    s_m.joinLater = 0;
+    s_m.cutFrames = 0;
+    s_m.playedS = 0.0;
+    s_m.releaseWhy[0] = '\0';
+    if (free_) {
+        s_m.gongLoaded = 0;
+        s_m.gongOver = 0;
+    }
+    start_music_state_init(&s_m.st, s_m.w.setting != NULL ? s_m.w.setting() : 1,
+                           s_m.w.possible && free_);
+    s_m.stateInited = 1;
+    vol_read();
+    __atomic_store_n(&s_m.wantOn, s_m.st.setting, __ATOMIC_RELEASE);
+    publish_symbol();
+    session_line("the change of graphics");
+    SDL_UnlockMutex(s_m.m);
+    if (!free_ && s_m.w.possible) {
+        fprintf(stderr, "audio: start-up music: silent for this change (%s)\n",
+                s_m.left ? "the start's reader was left running" : "the last reader is ending");
+    }
+}
+
+void start_music_host_change_end(void)
+{
+    if (!s_m.installed || !s_m.change) {
+        return;
+    }
+    release_with("the change of graphics ended", 1);
+    SDL_LockMutex(s_m.m);
+    s_m.change = 0; /* under m: the worker reads it */
+    SDL_UnlockMutex(s_m.m);
+    if (s_m.gamePaused) {
+        s_m.gamePaused = 0;
+        s_m.w.pause_game(0);
+        fprintf(stderr,
+                "audio: the game's sound resumed after the change of graphics (paused %.1f s)\n",
+                (double)(SDL_GetTicksNS() - s_m.pausedAtNs) / 1e9);
+    }
 }
 
 /* --- the clock and the wait ---------------------------------------------------------- */

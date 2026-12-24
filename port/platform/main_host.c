@@ -115,6 +115,9 @@
 #include "sysconf.h" /* ico_sysconf_host_prime: the locale before the boot */
 #include "diag_host.h"
 #include "exit_bus.h" /* the AppImage's program files resident at the start (Linux) */
+#include "card_route.h"
+#include "card_route_host.h"
+#include "start_guard.h" /* the display probe's child (issue 243) */
 #include "extract.h"
 #include "fpenv.h"
 #include "gpu_hang.h"
@@ -1791,6 +1794,7 @@ static int mount_game_data(const Args *a, const IcoIni *ini, const char *exe_dir
         /* ico_host_main's end-of-run steps, then SDL_main returns */
         return 1;
 #else
+        ico_diag_exit_known("the first start was cancelled");
         exit(0);
 #endif
     }
@@ -1947,13 +1951,17 @@ static int open_window(void)
 #else
         if (noDisplay[0]) {
             /* not "update your graphics driver": the display never opened */
-            ico_start_box_display_text(box, sizeof(box), noDisplay, more);
+            ico_start_box_display_text(box, sizeof(box), noDisplay, start_guard_no_display_step(),
+                                       more);
         } else {
             ico_start_box_text(box, sizeof(box), false, notes, more);
         }
 #endif
         ico_host_fatal(log_file(), "%s", box);
     }
+    /* SDL's video and the graphics driver are loaded now: handlers they
+       added come before ours again (diag_host.h) */
+    ico_diag_last_handler_again("the renderer is open");
 #ifdef _WIN32
     /* the exe's icon (app_icon_exe.h): its stamp now; the helper that
        stamps it is started after the window has closed (atexit runs the
@@ -2507,6 +2515,9 @@ static void set_gpu_hang_limit(const IcoIni *ini)
     if (v != NULL && v[0] != '\0' && parse_count(v, &watchdog) != 0) {
         watchdog = WATCHDOG_DEFAULT_S;
     }
+#ifndef ICO_HEADLESS
+    start_guard_set_display_limit((unsigned)watchdog); /* a start stuck in the display */
+#endif
     limit = ico_gpu_hang_limit_s(watchdog);
     ico_diag_set_gpu_hang_limit(limit);
     snprintf(text, sizeof(text), "%.1f", limit);
@@ -2629,6 +2640,7 @@ static int host_main(int argc, char **argv)
     /* crash handlers and the unbuffered diagnostics writer, first thing;
        no log file when none was opened */
     ico_diag_init(log_file());
+    ico_host_exit_known_hook = ico_diag_exit_known; /* the fatal box's exit is ours */
     /* the first direct line (diag_host.h ico_diag_step): a start that hangs
        before the host loop flushes stderr still names where it is */
     ico_diag_step("ico_pc: start: the log is open; next the settings, the game data and the "
@@ -2651,6 +2663,12 @@ static int host_main(int argc, char **argv)
 #elif defined(__linux__) && !defined(ICO_HEADLESS)
     /* the watchdog's end shows a box too (a crash does not: diag_host.c finish) */
     ico_diag_set_fatal_ui(linux_fatal_box, NULL);
+    /* the heartbeat from the start, as on Android (issue 243: a start that
+       stops inside the display's or the renderer's start-up now shows its
+       seconds in last-run.txt, so the next start tells a stuck run from
+       one that ended at once); the watchdog's limits still start with the
+       game (start_watchdog) */
+    ico_diag_start_reporter();
 #endif
     timestamp(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S");
     fprintf(stderr, "ico_pc: started %s in %s\n", stamp, exe_dir);
@@ -3011,7 +3029,22 @@ int ico_host_main(int argc, char **argv)
 
 int main(int argc, char **argv)
 {
-    return host_main(argc, argv);
+    int r;
+
+#if defined(__linux__) && !defined(ICO_HEADLESS)
+    /* a display probe's child (start_guard.h): nothing of the game runs */
+    if (getenv(START_GUARD_PROBE_ENV) != NULL) {
+        return start_guard_probe_child_main();
+    }
+    /* the check child of the way to the graphics chip on ChromeOS's Linux
+       (card_route.h): nothing of the game runs */
+    if (getenv(CARD_ROUTE_CHECK_ENV) != NULL) {
+        return card_route_check_child_main();
+    }
+#endif
+    r = host_main(argc, argv);
+    ico_diag_exit_known("main returned"); /* the end-of-run steps follow (atexit) */
+    return r;
 }
 
 #endif

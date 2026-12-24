@@ -88,10 +88,12 @@ first ([where it is](#where-your-files-are)).
    while the game gets its graphics ready. On some phones this takes a few
    minutes. The same bar goes on through the steps below and fills once for
    the whole start; it never goes back. Leave the game open until it is
-   done. Once your disc has been set up, soft music from the game plays
+   done. Once your disc has been set up, music from the game plays
    while you wait: tap the speaker at the top right to turn it off or on
-   (or press any button on a controller). The game remembers your choice,
-   and **Options > Audio > Music while the game prepares** changes it too.
+   (or press a button on a controller). A low gong plays when the bar at
+   the bottom is full. The music is as loud as the game: **Volume** and
+   **Music volume** in **Options > Audio** set it. The game remembers the
+   speaker's setting, and **Options > Audio** changes it too.
    After an update, with Vulkan the game starts this from nothing when the
    update changed the graphics: what was prepared for the old graphics is
    thrown away. With OpenGL ES it prepares only what the update changed and

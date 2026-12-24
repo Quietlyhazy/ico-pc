@@ -9,7 +9,10 @@
  * masked for Ico, the presence rule, the config lines), and the shortcut
  * rows (names, F5 to F10, defaults, their held bits from a key, a mouse
  * button and a pad source with the keyboard switch off too, the
- * positional bit, the menu word, no swap into them, the config lines).
+ * positional bit, the menu word, no swap into them, the config lines);
+ * the touchpad's click (its name, Select's second default source beside
+ * Back, a config's own Select row kept, its press Select in play and in
+ * the menus, a remap of Back leaving Select the touchpad).
  */
 #include <libpad.h>
 #include <stdio.h>
@@ -1779,6 +1782,136 @@ static void kb2_old_player2(const IcoBindings *b, const IcoInputRaw *pad, IcoVir
 
 static const char kKb2File[] = "input_kb2_test.toml";
 
+/* the logical buttons and the menu word of a port's read; -1 when it is
+   not connected */
+static int pad2_read(int port, unsigned int *buttons, unsigned int *menu, unsigned char *sticks)
+{
+    unsigned char d[32];
+
+    if (scePadRead(port, 0, d) == 0) {
+        return -1;
+    }
+    *buttons = ((((unsigned int)d[2] << 8) | d[3]) ^ 0xFFFFu);
+    *menu = ico_pad_menu_word(d);
+    memcpy(sticks, d + 4, 4);
+    return 0;
+}
+
+/* Free Camera's and the Camera Editor's second controller
+   (ico_input_debug_pad2_claim): with no second controller, a claim this
+   tick or the one before routes the first player's pad to port 1 (buttons,
+   menu word, sticks) and leaves port 0 only Select; a claim two ticks old
+   does not; a second controller in port 1 keeps its own pad there and
+   port 0 the first player's; at the hand-back a button still held stays
+   up on port 0 until let go; a pad script (the Android remote's press,
+   stick and idle verbs) is routed as the live pad is: port 1 reads the
+   script's frame (buttons, menu word, sticks), port 0 only Select, and a
+   script loaded or cleared while the claim holds keeps port 1 connected;
+   a replay capsule's second port is never replaced. */
+static void test_debug_pad2(void)
+{
+    unsigned char dma[256], st[4];
+    unsigned int b, m;
+    IcoVirtualPad v, v2;
+
+    ico_pad_script_clear();
+    ico_input_set_stick_fix(0);
+    ico_input_set_mirror(0);
+    ico_input_set_live(1);
+    ico_input_set_gamepad_present(1, 0);
+    CHECK(scePadInit(0) == 1);
+    CHECK(scePadPortOpen(0, 0, dma) == 1 && scePadPortOpen(1, 0, dma) == 1);
+    CHECK(scePadSetMainMode(0, 0, 1, 3) == 1);
+    memset(&v, 0, sizeof(v));
+    v.buttons = ICO_PAD_TRIANGLE | ICO_PAD_SELECT | ICO_PAD_UP;
+    v.menu_buttons = ICO_PAD_TRIANGLE | ICO_PAD_SELECT | ICO_PAD_UP;
+    v.lx = 1.0f;
+    v.ry = -1.0f;
+    ico_input_set_vpad(&v);
+    ico_pad_script_set_tick(100);
+
+    /* no claim: port 1 empty, port 0 the first player's */
+    CHECK(!ico_input_debug_pad2_routed() && scePadGetState(1, 0) == 0);
+    CHECK(pad2_read(1, &b, &m, st) == -1);
+    CHECK(pad2_read(0, &b, &m, st) == 0 && b == v.buttons && st[2] == 255);
+
+    /* claimed: port 1 is the first player's pad, port 0 only Select */
+    ico_input_debug_pad2_claim();
+    CHECK(ico_input_debug_pad2_routed() && scePadGetState(1, 0) == 6);
+    CHECK(scePadSetMainMode(1, 0, 1, 3) == 1);
+    CHECK(pad2_read(0, &b, &m, st) == 0 && b == ICO_PAD_SELECT && m == ICO_PAD_SELECT);
+    CHECK(st[0] == 128 && st[1] == 128 && st[2] == 128 && st[3] == 128);
+    CHECK(pad2_read(1, &b, &m, st) == 0 && b == v.buttons && m == v.menu_buttons);
+    CHECK(st[2] == 255 && st[1] == 0);
+    /* the next tick still; two ticks on, not */
+    ico_pad_script_set_tick(101);
+    CHECK(ico_input_debug_pad2_routed());
+    ico_pad_script_set_tick(102);
+    CHECK(!ico_input_debug_pad2_routed() && scePadGetState(1, 0) == 0);
+    /* the hand-back: Triangle and Up still held stay up on port 0, Select
+       and a new press pass; let go, they pass again */
+    CHECK(pad2_read(0, &b, &m, st) == 0 && b == ICO_PAD_SELECT && m == ICO_PAD_SELECT);
+    CHECK(st[2] == 255);
+    v.buttons |= ICO_PAD_CROSS;
+    ico_input_set_vpad(&v);
+    CHECK(pad2_read(0, &b, &m, st) == 0 && b == (ICO_PAD_SELECT | ICO_PAD_CROSS));
+    CHECK(m == ICO_PAD_SELECT);
+    v.buttons = v.menu_buttons = 0;
+    ico_input_set_vpad(&v);
+    CHECK(pad2_read(0, &b, &m, st) == 0 && b == 0 && m == 0);
+    v.buttons = v.menu_buttons = ICO_PAD_TRIANGLE;
+    ico_input_set_vpad(&v);
+    CHECK(pad2_read(0, &b, &m, st) == 0 && b == ICO_PAD_TRIANGLE && m == ICO_PAD_TRIANGLE);
+
+    /* a second controller: its own pad in port 1, the first player's in 0 */
+    ico_input_set_gamepad_present(1, 1);
+    memset(&v2, 0, sizeof(v2));
+    v2.buttons = v2.menu_buttons = ICO_PAD_CIRCLE;
+    ico_input_set_vpad_for_port(1, &v2);
+    ico_input_debug_pad2_claim();
+    CHECK(!ico_input_debug_pad2_routed());
+    CHECK(pad2_read(1, &b, &m, st) == 0 && b == ICO_PAD_CIRCLE && m == ICO_PAD_CIRCLE);
+    CHECK(pad2_read(0, &b, &m, st) == 0 && b == ICO_PAD_TRIANGLE);
+    ico_input_set_gamepad_present(1, 0);
+
+    /* a pad script: routed, port 1 the script's frame, port 0 only Select */
+    ico_pad_script_set_tick(200);
+    CHECK(ico_pad_script_parse("0 0050 128 0 255 128\n", "pad2") == 0);
+    ico_input_debug_pad2_claim();
+    CHECK(ico_input_debug_pad2_routed() && scePadGetState(1, 0) == 6);
+    /* port 1 read as disconnected since the second controller left: it
+       connects again digital, as an unplugged DualShock (pad.c's walk up
+       switches only a digital pad to analog), and the walk makes it analog */
+    CHECK(scePadInfoMode(1, 0, 1, 0) == 4);
+    CHECK(scePadSetMainMode(1, 0, 1, 3) == 1 && scePadInfoMode(1, 0, 1, 0) == 7);
+    CHECK(pad2_read(1, &b, &m, st) == 0 && b == 0x0050 && m == 0x0050);
+    CHECK(st[0] == 255 && st[1] == 128 && st[2] == 128 && st[3] == 0);
+    CHECK(pad2_read(0, &b, &m, st) == 0 && b == 0 && m == 0);
+    CHECK(st[0] == 128 && st[1] == 128 && st[2] == 128 && st[3] == 128);
+    /* the script ends (the remote's verb done), the claim still holds: port
+       1 stays connected with the live pad's frame */
+    ico_pad_script_clear();
+    ico_pad_script_set_tick(201);
+    v.buttons = v.menu_buttons = ICO_PAD_CIRCLE;
+    ico_input_set_vpad(&v);
+    CHECK(ico_input_debug_pad2_routed() && scePadGetState(1, 0) == 6);
+    CHECK(pad2_read(1, &b, &m, st) == 0 && b == ICO_PAD_CIRCLE && m == ICO_PAD_CIRCLE);
+    /* not live, a script loaded: still routed (a scripted run) */
+    ico_input_set_live(0);
+    CHECK(ico_pad_script_parse("0 0010\n", "pad2") == 0);
+    ico_input_debug_pad2_claim();
+    CHECK(ico_input_debug_pad2_routed());
+    CHECK(pad2_read(1, &b, &m, st) == 0 && b == ICO_PAD_TRIANGLE && m == ICO_PAD_TRIANGLE);
+    CHECK(pad2_read(0, &b, &m, st) == 0 && b == 0 && m == 0);
+    /* a replay capsule's second port: its own, never routed */
+    CHECK(ico_pad_script_parse("0 0010\np1 0 0020\n", "pad2") == 0);
+    ico_input_debug_pad2_claim();
+    CHECK(!ico_input_debug_pad2_routed());
+    ico_pad_script_clear();
+    ico_input_set_vpad(&(IcoVirtualPad){0});
+    ico_input_set_live(0);
+}
+
 static void test_kb2(void)
 {
     IcoBindings b, ico;
@@ -2156,11 +2289,13 @@ static void test_shortcuts(void)
     ico_bindings_step(&b, &r, &v);
     CHECK(b.shortcut_down == 0);
 
-    /* a pad source: Back (Select's by default) on the Achievements page is
-       not positional and gives no menu bit; the gamepad off, nothing */
+    /* a pad source: Back (Select's by default, with the touchpad) on the
+       Achievements page is not positional and gives no menu bit; Select
+       keeps the touchpad; the gamepad off, nothing */
     b = def;
     CHECK(ico_bindings_assign(&b, ICO_T_ACH_PAGE, ICO_SRC_PAD, ICO_GP_BACK) == 0);
-    CHECK(b.gp[ICO_T_ACH_PAGE][0] == ICO_GP_BACK && b.gp[ICO_T_SELECT][0] == 0);
+    CHECK(b.gp[ICO_T_ACH_PAGE][0] == ICO_GP_BACK && b.gp[ICO_T_SELECT][0] == ICO_GP_TOUCHPAD &&
+          b.gp[ICO_T_SELECT][1] == 0);
     blank(&r);
     r.gp[ICO_GP_BACK] = 1.0f;
     ico_bindings_step(&b, &r, &v);
@@ -2251,7 +2386,7 @@ static void test_shortcuts(void)
     CHECK(ico_bindings_assign(&b, ICO_T_ACH_PAGE, ICO_SRC_PAD, ICO_GP_BACK) == 0);
     CHECK(ico_input_write_bindings(&b) == 3); /* state_save, pad achievements_page, pad select */
     CHECK(strcmp(ico_config_get_string("input.pad.achievements_page", ""), "back") == 0 &&
-          strcmp(ico_config_get_string("input.pad.select", ""), "none") == 0);
+          strcmp(ico_config_get_string("input.pad.select", ""), "touchpad") == 0);
     CHECK(ico_config_save() == 0);
     ico_config_reset(kShortcutFile, "");
     ico_input_reload_bindings(&b);
@@ -2265,6 +2400,60 @@ static void test_shortcuts(void)
    Remap page's first, the full-pull pictures' rule), the first one set
    when a hand-edited row starts with an empty place; NONE for an empty
    row, a target out of range and no table */
+/* The touchpad's click (input.h ICO_GP_TOUCHPAD, SDL_GAMEPAD_BUTTON_TOUCHPAD
+   on PlayStation 4 and 5 pads): a value source named "touchpad", Select's
+   second default source beside Back (the default text's row), its press
+   Select in play and in the menus.  A config without an [input.pad] select
+   line gets both; one that names Select's row keeps its own sources (an
+   older file's "back" alone: the touchpad does nothing); the shipped row
+   is not written to a file that does not name it. */
+static void test_touchpad(void)
+{
+    IcoBindings b;
+    unsigned int play, menu;
+
+    CHECK(ICO_GP_TOUCHPAD == ICO_GP_MISC6 + 1 && ICO_GP_TOUCHPAD < ICO_GP_BUTTONS);
+    CHECK(ico_gp_from_name("touchpad") == ICO_GP_TOUCHPAD &&
+          strcmp(ico_gp_name(ICO_GP_TOUCHPAD), "touchpad") == 0);
+    CHECK(ico_gp_from_name("leftx-") == ICO_GP_LX_NEG && ICO_GP_LX_NEG == ICO_GP_TOUCHPAD + 1);
+    ico_bindings_defaults(&b);
+    CHECK(b.gp[ICO_T_SELECT][0] == ICO_GP_BACK && b.gp[ICO_T_SELECT][1] == ICO_GP_TOUCHPAD &&
+          b.gp[ICO_T_SELECT][2] == 0);
+    CHECK(strstr(ico_bindings_default_text(), "select = [\"back\", \"touchpad\"]\n") != NULL);
+    CHECK(ico_bindings_gp_default_target(ICO_GP_TOUCHPAD) == ICO_PAD_SELECT);
+    CHECK(ico_bindings_press_seen(&b, ICO_GP_TOUCHPAD));
+    gp_press(&b, ICO_GP_TOUCHPAD, &play, &menu);
+    CHECK(play == ICO_PAD_SELECT && menu == ICO_PAD_SELECT);
+    gp_press(&b, ICO_GP_BACK, &play, &menu);
+    CHECK(play == ICO_PAD_SELECT && menu == ICO_PAD_SELECT);
+    /* a file with no Select line: both */
+    {
+        IcoToml *t = ico_toml_parse("[input.pad]\ncross = \"south\"\n");
+
+        ico_bindings_defaults(&b);
+        CHECK(ico_input_apply_toml(&b, t) == 0);
+        CHECK(has_key(b.gp[ICO_T_SELECT], ICO_GP_BACK) &&
+              has_key(b.gp[ICO_T_SELECT], ICO_GP_TOUCHPAD));
+        ico_toml_free(t);
+    }
+    /* a file that names Select's row: its sources alone */
+    {
+        IcoToml *t = ico_toml_parse("[input.pad]\nselect = \"back\"\n");
+
+        ico_bindings_defaults(&b);
+        CHECK(ico_input_apply_toml(&b, t) == 0);
+        CHECK(b.gp[ICO_T_SELECT][0] == ICO_GP_BACK && b.gp[ICO_T_SELECT][1] == 0);
+        CHECK(!ico_bindings_pad_source_bound(&b, ICO_GP_TOUCHPAD));
+        gp_press(&b, ICO_GP_TOUCHPAD, &play, &menu);
+        CHECK(play == 0 && menu == 0); /* unbound: nothing (no face or d-pad source) */
+        ico_toml_free(t);
+    }
+    /* bound by hand elsewhere: Start */
+    ico_bindings_defaults(&b);
+    CHECK(ico_bindings_set(&b, "pad.start", "start, touchpad") == 0);
+    CHECK(has_key(b.gp[ICO_T_START], ICO_GP_TOUCHPAD));
+}
+
 static void test_pad_first_source(void)
 {
     IcoBindings b;
@@ -2308,9 +2497,11 @@ int main(void)
     test_touch_file_without_l3_r3();
     test_hint_binding();
     test_kb2();
+    test_debug_pad2();
     test_light_bar();
     test_shortcuts();
     test_pad_first_source();
+    test_touchpad();
     if (failures != 0) {
         fprintf(stderr, "input_test: %d failure(s)\n", failures);
         return 1;

@@ -38,7 +38,23 @@
  * slot (rhi_wait_frame), records, submits and presents on its own, as
  * rd_end_frame does for a game frame; it runs on the simulation thread
  * between game frames (the scheduler draws none while a movie plays).
+ * On a device that is late (rd_video_set_late) a field is handed to the
+ * render thread and not waited for: "late fields" below.
+ *
+ * The first use (warmVideo): a device makes the code of a shader in a
+ * state at the first draw through it, whatever the pipeline said before
+ * (Mesa's llvmpipe: 5.7 to 8.1 s for a film's first field on OpenGL,
+ * OpenGL ES and Vulkan alike while its own shader cache is empty, with the
+ * sound running on: issue 243's Chromebook class).  So the films' pass,
+ * the field pass (the discs' films are interlaced), is drawn once before a
+ * movie's clock starts, at a movie's first clear (rd_video_clear, which
+ * movie_init calls before the stream is opened): black pictures of the
+ * display area's size, into a target of the output's format that is never
+ * shown, and the device's work waited for.  One line says the time.  The
+ * frame pass (a progressive picture, the field pass's fallback) is left to
+ * its first picture: drawing it too took as long again for no film.
  */
+#include <stdlib.h>
 #include <string.h>
 #include "../fmv/rd_video.h"
 #include "rd_internal.h"
@@ -67,6 +83,18 @@ static struct {
     RhiState fieldState;
     uint32_t fieldW, fieldH;
 } s_v = {.dispW = 720, .dispH = 576, .clear = {0.0f, 0.0f, 0.0f, 1.0f}};
+
+/* the first use (warmVideo): done for this device; while it draws, the
+   target that stands for the output.  Apart from s_v, whose size the
+   Android states' check holds. */
+static struct {
+    bool warmed, warming;
+    int passes; /* rd_video_first_use */
+    RhiTexture tex;
+    RhiState state;
+    RhiFormat fmt;
+    uint32_t w, h;
+} s_warm;
 
 void rd_video_set_display(uint32_t dispW, uint32_t dispH)
 {
@@ -185,6 +213,16 @@ typedef struct VideoOut {
 static bool acquireOut(VideoOut *o)
 {
     memset(o, 0, sizeof(*o));
+    if (s_warm.warming) {
+        /* the first use: a target of the output's format and size, never
+           presented (no swapchain image is taken) */
+        o->tex = s_warm.tex;
+        o->state = &s_warm.state;
+        o->fmt = s_warm.fmt;
+        o->w = s_warm.w;
+        o->h = s_warm.h;
+        return o->tex.id != 0;
+    }
     o->window = rhi_swapchain_format() != RHI_FMT_UNKNOWN;
     if (o->window) {
         o->tex = rhi_acquire_backbuffer();
@@ -418,12 +456,12 @@ static int presentVideo(const RdVideoPicture *pics, uint32_t w, uint32_t h, uint
        mode comes back on a tap during a movie, and the Start disc is on
        it), collected as a game frame's present does, before the ring is
        sized: the picture's 4:3 box on the output is their box */
-    {
+    if (!s_warm.warming) {
         RhiRect filmBox;
         box43(g_rd.settings.outputWidth, g_rd.settings.outputHeight, &filmBox);
         rd__overlay_collect_film(&filmBox);
     }
-    const bool overlay = rd__overlay_ring_bytes() != 0;
+    const bool overlay = !s_warm.warming && rd__overlay_ring_bytes() != 0;
     /* the ring for the CRT pass's uniforms and the overlay (and the slot kept
        in step with the replays' either way) */
     if (!rd__begin_own_frame(64u * 1024u + rd__overlay_ring_bytes() +
@@ -552,7 +590,9 @@ static int presentVideo(const RdVideoPicture *pics, uint32_t w, uint32_t h, uint
     }
     RhiRect box;
     box43(out.w, out.h, &box);
-    rd__note_present_box(out.w, out.h, &box); /* for the tests */
+    if (!s_warm.warming) {
+        rd__note_present_box(out.w, out.h, &box); /* for the tests */
+    }
     if (rgba != NULL) {
         /* dispClear's colour: what the PS2 showed around the picture (the
            whole screen there; the whole output here, bars included, or the
@@ -595,11 +635,63 @@ static int presentVideo(const RdVideoPicture *pics, uint32_t w, uint32_t h, uint
     }
     rhi_end_commands(cl);
     rhi_submit(cl);
+    if (s_warm.warming) {
+        return 0; /* nothing shown: warmVideo waits for the device */
+    }
     if (out.window) {
         rhi_present();
     }
     g_rd.videoShown = 1; /* rd_present leaves the picture until a game frame closes */
     return 0;
+}
+
+/* The first use, once a device (the file's header): the field pass through
+ * presentVideo as a film's fields go, with black pictures of the display
+ * area's size, into s_warm.tex in place of the output; then the device's
+ * work waited for.  On the thread presentVideo runs on, before a movie's
+ * first clear. */
+static void warmVideo(void)
+{
+    if (s_warm.warmed || !ensureInit()) {
+        return;
+    }
+    s_warm.warmed = true; /* once, whatever comes of it: the film's own draws stand as before */
+    const uint32_t w = s_v.dispW, h = s_v.dispH;
+    const bool window = rhi_swapchain_format() != RHI_FMT_UNKNOWN;
+    const uint32_t ow = g_rd.settings.outputWidth, oh = g_rd.settings.outputHeight;
+    if (!w || !h || !ow || !oh) {
+        return;
+    }
+    const double t0 = rd__now_ms();
+    const uint32_t cw = (w + 1) / 2, ch = (h + 1) / 2;
+    uint8_t *black = calloc(1, (size_t)w * h + 2u * (size_t)cw * ch);
+    s_warm.fmt = window ? rhi_swapchain_format() : RHI_FMT_RGBA8_UNORM;
+    s_warm.w = ow;
+    s_warm.h = oh;
+    s_warm.tex = rhi_create_texture(&(RhiTextureDesc){
+        ow, oh, 1, s_warm.fmt, RHI_TEX_RENDER_TARGET | RHI_TEX_SAMPLED, "rd video first use", 0});
+    s_warm.state = RHI_STATE_UNDEFINED;
+    int field = -1;
+    if (black != NULL && s_warm.tex.id) {
+        const RdVideoPicture pic = {
+            black, black + (size_t)w * h, black + (size_t)w * h + (size_t)cw * ch, {w, cw, cw}};
+        const RdVideoPicture pics[3] = {pic, pic, pic};
+        s_warm.warming = true;
+        field = presentVideo(pics, w, h, YUV_FIELD, NULL);
+        s_warm.warming = false;
+        rhi_wait_idle(); /* the device's own threads have drawn both */
+    }
+    if (s_warm.tex.id) {
+        rhi_destroy_texture(s_warm.tex);
+    }
+    memset(&s_warm.tex, 0, sizeof(s_warm.tex));
+    free(black);
+    s_warm.passes = field == 0 ? 1 : 0;
+    rd__log("video: the films' field pass %s once before the first movie's clock starts (black "
+            "pictures of %ux%u into a %ux%u target of the output's format, not shown): the device "
+            "made what its first draw needs in %.1f ms, which the first field of a movie waited "
+            "for before (with its sound running on)",
+            field == 0 ? "drawn" : "not drawn", w, h, ow, oh, rd__now_ms() - t0);
 }
 
 /* presentVideo through rd__on_host: the driver work off the fiber's stack */
@@ -613,6 +705,9 @@ typedef struct VideoCall {
 static void videoOnHost(void *arg)
 {
     VideoCall *c = (VideoCall *)arg;
+    if (c->pics == NULL) {
+        warmVideo(); /* a movie's first clear: before its clock */
+    }
     c->ret = presentVideo(c->pics, c->w, c->h, c->fieldFlags, c->rgba);
 }
 
@@ -629,6 +724,135 @@ static int presentVideoOnHost(const RdVideoPicture *pics, uint32_t w, uint32_t h
 static uint32_t s_presents;
 
 static uint32_t s_presentFails;
+
+/* --- late fields: handed to the render thread, not waited for ---------------
+ *
+ * port/fmv/movie_pace.h "Late fields".  With the rule on (rd_video_set_late)
+ * and the window's render thread running, rd_video_field copies the three
+ * pictures, collects the overlay's layers here on the game thread
+ * (rd__overlay_hand_over_film, as a game frame's hand-over does) and posts
+ * presentVideo without waiting for it; while that job has not ended the
+ * next field is left out.  One job at a time, so the copy and the layers
+ * are written only with none in flight; every other call here
+ * (rd_video_clear, rd_video_frame, a field that waits) is posted behind it
+ * and waited for as before.  The picture drawn is presentVideo's, from the
+ * same bytes. */
+static struct {
+    int on;   /* rd_video_set_late: the game thread's */
+    int busy; /* __atomic: a field handed over has not ended */
+    uint8_t *mem;
+    size_t cap;
+    RdVideoPicture pics[3];
+    uint32_t w, h, flags;
+    uint32_t fails;        /* __atomic: handed over and not presented */
+    uint32_t done;         /* __atomic: the jobs that ended */
+    uint64_t lastNs;       /* __atomic: the last one's time on the render thread */
+    uint32_t handed, left; /* the game thread's counts */
+} s_late;
+
+static void lateJob(void *arg)
+{
+    (void)arg;
+    const double t0 = rd__now_ms();
+    if (presentVideo(s_late.pics, s_late.w, s_late.h, s_late.flags, NULL) != 0) {
+        __atomic_add_fetch(&s_late.fails, 1u, __ATOMIC_RELAXED);
+    }
+    /* the field's time, as a waited field's is taken (the player's rule
+       back to waiting, movie_pace.h): written before the count */
+    __atomic_store_n(&s_late.lastNs, (uint64_t)((rd__now_ms() - t0) * 1e6), __ATOMIC_RELAXED);
+    __atomic_add_fetch(&s_late.done, 1u, __ATOMIC_RELEASE);
+    /* the layers of a field that failed before taking them are dropped at
+       the job's end, and s_late.busy is cleared there after that
+       (rd_thread.h rd__render_post): cleared here, the game thread could
+       hand the next field's layers over before that drop, which would
+       throw them away and leave the overlay to be drawn from the render
+       thread */
+}
+
+/* 0: handed over; 1: left out (the field before still being drawn); -1:
+   not taken (the rule off, no render thread, no memory, the post refused):
+   the caller presents it and waits */
+static int lateField(const RdVideoPicture pics[3], uint32_t w, uint32_t h, uint32_t flags)
+{
+    if (!s_late.on || !rd_thread_host_on() || rd_thread_on_render()) {
+        return -1;
+    }
+    if (__atomic_load_n(&s_late.busy, __ATOMIC_ACQUIRE) != 0) {
+        s_late.left++;
+        return 1;
+    }
+    const uint32_t cw = (w + 1) / 2, ch = (h + 1) / 2;
+    const size_t ySize = (size_t)w * h, cSize = (size_t)cw * ch;
+    const size_t one = ySize + 2 * cSize;
+
+    if (s_late.cap < 3 * one) {
+        uint8_t *np = realloc(s_late.mem, 3 * one);
+        if (np == NULL) {
+            return -1;
+        }
+        s_late.mem = np;
+        s_late.cap = 3 * one;
+    }
+    for (int k = 0; k < 3; k++) {
+        uint8_t *dy = s_late.mem + (size_t)k * one;
+        uint8_t *du = dy + ySize, *dv = du + cSize;
+
+        for (uint32_t r = 0; r < h; r++) {
+            memcpy(dy + (size_t)r * w, pics[k].y + (size_t)r * pics[k].pitch[0], w);
+        }
+        for (uint32_t r = 0; r < ch; r++) {
+            memcpy(du + (size_t)r * cw, pics[k].u + (size_t)r * pics[k].pitch[1], cw);
+            memcpy(dv + (size_t)r * cw, pics[k].v + (size_t)r * pics[k].pitch[2], cw);
+        }
+        s_late.pics[k] = (RdVideoPicture){dy, du, dv, {w, cw, cw}};
+    }
+    s_late.w = w;
+    s_late.h = h;
+    s_late.flags = flags;
+    {
+        RhiRect filmBox;
+        box43(g_rd.settings.outputWidth, g_rd.settings.outputHeight, &filmBox);
+        rd__overlay_hand_over_film(&filmBox);
+    }
+    __atomic_store_n(&s_late.busy, 1, __ATOMIC_RELEASE);
+    if (!rd__render_post(lateJob, NULL, &s_late.busy)) {
+        __atomic_store_n(&s_late.busy, 0, __ATOMIC_RELEASE);
+        rd__overlay_hand_over_drop();
+        return -1;
+    }
+    s_late.handed++;
+    return 0;
+}
+
+bool rd__video_late_busy(void)
+{
+    return __atomic_load_n(&s_late.busy, __ATOMIC_ACQUIRE) != 0;
+}
+
+void rd_video_set_late(int on)
+{
+    s_late.on = on != 0;
+}
+
+uint32_t rd_video_late_done(uint64_t *last_ns)
+{
+    const uint32_t n = __atomic_load_n(&s_late.done, __ATOMIC_ACQUIRE);
+
+    if (last_ns != NULL) {
+        *last_ns = __atomic_load_n(&s_late.lastNs, __ATOMIC_RELAXED);
+    }
+    return n;
+}
+
+void rd_video_late_counts(uint32_t *handed, uint32_t *left)
+{
+    if (handed != NULL) {
+        *handed = s_late.handed;
+    }
+    if (left != NULL) {
+        *left = s_late.left;
+    }
+}
 
 int rd_video_frame(const uint8_t *y, const uint8_t *u, const uint8_t *v, const uint32_t pitch[3],
                    uint32_t w, uint32_t h)
@@ -668,6 +892,14 @@ int rd_video_field(const RdVideoPicture *prev, const RdVideoPicture *cur,
     const uint32_t flags = YUV_FIELD | (odd ? YUV_FIELD_ODD : 0u) |
                            (field != 0 ? YUV_FIELD_SECOND : 0u) |
                            (fill == RD_VIDEO_WEAVE_CUR ? YUV_WEAVE : 0u);
+    const int late = lateField(pics, w, h, flags);
+    if (late == 1) {
+        return 1; /* left out: neither a present nor a failure */
+    }
+    if (late == 0) {
+        s_presents++; /* a failure on the render thread is taken off (rd_video_presents) */
+        return 0;
+    }
     const int r = presentVideoOnHost(pics, w, h, flags, NULL);
     if (r == 0) {
         s_presents++;
@@ -679,10 +911,14 @@ int rd_video_field(const RdVideoPicture *prev, const RdVideoPicture *cur,
 
 uint32_t rd_video_presents(uint32_t *failed)
 {
+    /* the late fields that failed on the render thread were counted as
+       presents at their hand-over */
+    const uint32_t lateFails = __atomic_load_n(&s_late.fails, __ATOMIC_RELAXED);
+
     if (failed != NULL) {
-        *failed = s_presentFails;
+        *failed = s_presentFails + lateFails;
     }
-    return s_presents;
+    return s_presents - lateFails;
 }
 
 int rd_video_clear(const uint8_t rgba[4])
@@ -692,10 +928,17 @@ int rd_video_clear(const uint8_t rgba[4])
 
 void rd_video_shutdown(void)
 {
+    (void)rd_thread_drain(); /* a late field still on the render thread */
+    s_late.on = 0;
+    free(s_late.mem);
+    s_late.mem = NULL;
+    s_late.cap = 0;
     if (!g_rd.hasDevice) {
         memset(&s_v.pipe, 0, sizeof(s_v.pipe));
         s_v.fieldPipe = (RhiPipeline){0};
         s_v.ready = false;
+        s_warm.warmed = false;
+        s_warm.passes = 0;
         return;
     }
     rhi_wait_idle();
@@ -744,4 +987,11 @@ void rd_video_shutdown(void)
     }
     s_v.vs = s_v.fs = (RhiShader){0};
     s_v.ready = false;
+    s_warm.warmed = false; /* another device makes its own */
+    s_warm.passes = 0;
+}
+
+int rd_video_first_use(void)
+{
+    return s_warm.passes;
 }

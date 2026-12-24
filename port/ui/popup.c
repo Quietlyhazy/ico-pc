@@ -30,14 +30,22 @@
 #define DEV_TEST_PERIOD 150u /* ticks: 6 s at 25 Hz, longer than one popup */
 
 typedef struct Popup {
-    char title[UI_POPUP_TEXT];
+    char asked[UI_POPUP_TEXT]; /* the title as it was pushed (ui_popup_has_title) */
+    char title[UI_POPUP_TEXT]; /* as shown: with the line breaks of a title wider than the box */
     char body[UI_POPUP_TEXT];
+    int holdSeconds; /* ui_popup_push_held's, else UI_POPUP_HOLD_SECONDS */
+    int wall;        /* ui_popup_push_held's: timed by the clock when there is one */
 } Popup;
 
 static Popup s_queue[UI_POPUP_QUEUE];
 static int s_head, s_count;
 static unsigned int s_age;             /* vsyncs the head popup has been shown */
 static int s_hz = UI_POPUP_DEFAULT_HZ; /* the rate ui_popup_vsync runs at */
+/* the clock a held popup is timed by (ui_popup_set_clock), and when the
+   head one was first advanced on it (s_wallOn 0: not yet) */
+static uint64_t (*s_clock)(void);
+static uint64_t s_wallT0;
+static int s_wallOn;
 static int s_devTest;
 static unsigned int s_devNext = DEV_TEST_TICK;
 
@@ -56,8 +64,8 @@ static void copyText(char *dst, const char *src)
     dst[n] = '\0';
 }
 
-/* The Japanese and Korean text's line breaks in a body (UI_POPUP_TEXT
-   bytes): a line wider than the panel's widest body takes a line break at
+/* The Japanese and Korean text's line breaks in a title or a body
+   (UI_POPUP_TEXT bytes, measured at its size): a line wider than the panel's widest body takes a line break at
    the last place between two characters where one may go (strings.h
    ui_break_before), or, Korean, at the last space after a Hangul character
    (the space becomes the break), or, a Korean word alone wider than the
@@ -65,7 +73,7 @@ static void copyText(char *dst, const char *src)
    becomes the break in place, so it needs no room; an inserted break needs
    a byte the text has room for.  Latin text keeps its lines as written:
    ui_break_before gives no place between two Latin characters. */
-static void wrapWide(char *s)
+static void wrapWide(char *s, float size)
 {
     const float width = MAX_W - 2.0f * PAD_X;
     size_t n = strlen(s), lineStart = 0, lastBreak = 0, lastSpace = 0, lastInWord = 0;
@@ -94,7 +102,7 @@ static void wrapWide(char *s)
         if (lastBreak > lineStart || lastSpace > lineStart || lastInWord > lineStart) {
             const char saved = s[i];
             s[i] = '\0';
-            const float w = ui_measure_menu_text(BODY_SIZE, s + lineStart);
+            const float w = ui_measure_menu_text(size, s + lineStart);
             s[i] = saved;
             if (w > width && lastSpace > lineStart && lastSpace >= lastBreak) {
                 s[lastSpace] = '\n';
@@ -111,26 +119,88 @@ static void wrapWide(char *s)
     }
 }
 
-int ui_popup_push(const char *title, const char *body)
+/* Any text's line breaks after wrapWide: a line still wider than the
+   panel's widest (Latin, Cyrillic: a sentence pushed as the title, a body
+   line written longer than the panel in one language, a name or a path a
+   caller put in) is broken at its last space that fits, the space becoming
+   the break.  A line that fits is left as written, so a text that was
+   inside its panel has the lines it had; a word alone wider than the panel
+   stays whole. */
+static void wrapSpaces(char *s, float size)
+{
+    const float width = MAX_W - 2.0f * PAD_X;
+    size_t lineStart = 0, lastSpace = 0;
+    for (size_t i = 0;;) {
+        const char *q = s + i;
+        const uint32_t cp = s[i] != '\0' ? ui_utf8_next(&q) : 0;
+        if ((cp == ' ' || cp == '\n' || cp == 0) && i > lineStart && lastSpace > lineStart) {
+            /* the line up to here, a word's end: when it is too wide the
+               space before this word is the break */
+            const char saved = s[i];
+            s[i] = '\0';
+            const float w = ui_measure_menu_text(size, s + lineStart);
+            s[i] = saved;
+            if (w > width) {
+                s[lastSpace] = '\n';
+                lineStart = lastSpace + 1;
+            }
+        }
+        if (cp == 0) {
+            break;
+        }
+        if (cp == ' ' && i > lineStart) {
+            lastSpace = i;
+        } else if (cp == '\n') {
+            lineStart = i + 1;
+        }
+        i = (size_t)(q - s);
+    }
+}
+
+static int push(const char *title, const char *body, int seconds, int wall)
 {
     if (s_count == UI_POPUP_QUEUE) {
         return -1;
     }
     Popup *p = &s_queue[(s_head + s_count) % UI_POPUP_QUEUE];
+    copyText(p->asked, title);
     copyText(p->title, title);
     copyText(p->body, body);
-    wrapWide(p->body);
+    wrapWide(p->title, TITLE_SIZE);
+    wrapSpaces(p->title, TITLE_SIZE);
+    wrapWide(p->body, BODY_SIZE);
+    wrapSpaces(p->body, BODY_SIZE);
+    p->holdSeconds = seconds > 0 ? seconds : UI_POPUP_HOLD_SECONDS;
+    p->wall = wall;
     if (s_count == 0) {
         s_age = 0;
+        s_wallOn = 0;
     }
     s_count++;
     return 0;
+}
+
+int ui_popup_push(const char *title, const char *body)
+{
+    return push(title, body, UI_POPUP_HOLD_SECONDS, 0);
+}
+
+int ui_popup_push_held(const char *title, const char *body, int seconds)
+{
+    return push(title, body, seconds, seconds > 0);
+}
+
+void ui_popup_set_clock(uint64_t (*nowNs)(void))
+{
+    s_clock = nowNs;
+    s_wallOn = 0; /* the head one's time starts again on the new clock */
 }
 
 void ui_popup_reset(void)
 {
     s_head = s_count = 0;
     s_age = 0;
+    s_wallOn = 0;
     s_devNext = DEV_TEST_TICK;
 }
 
@@ -159,16 +229,39 @@ int ui_popup_hold_vsyncs(void)
     return s_hz * UI_POPUP_HOLD_SECONDS;
 }
 
+/* the head popup's hold in vsyncs */
+static int headHold(void)
+{
+    return s_count > 0 ? s_hz * s_queue[s_head].holdSeconds : ui_popup_hold_vsyncs();
+}
+
 void ui_popup_vsync(void)
 {
     if (s_count == 0) {
         return;
     }
-    s_age++;
-    if (s_age >= (unsigned int)(2 * ui_popup_slide_vsyncs() + ui_popup_hold_vsyncs())) {
+    if (s_clock != NULL && s_queue[s_head].wall) {
+        /* a held popup's age is the real time since its first vsync, in
+           vsyncs at the rate: a device that steps the game a few times a
+           second (the one the 20 s notice is for) still shows it for its
+           seconds and slides it in 0.3 s, and one that steps faster than
+           the rate does not end it early */
+        const uint64_t now = s_clock();
+        if (!s_wallOn) {
+            s_wallOn = 1;
+            s_wallT0 = now;
+        }
+        const uint64_t ns = now >= s_wallT0 ? now - s_wallT0 : 0;
+        const uint64_t byClock = ns / 1000000u * (uint64_t)s_hz / 1000u;
+        s_age = byClock > 0x7fffffffu ? 0x7fffffffu : (unsigned int)byClock;
+    } else {
+        s_age++;
+    }
+    if (s_age >= (unsigned int)(2 * ui_popup_slide_vsyncs() + headHold())) {
         s_head = (s_head + 1) % UI_POPUP_QUEUE;
         s_count--;
         s_age = 0;
+        s_wallOn = 0;
     }
 }
 
@@ -190,7 +283,7 @@ void ui_popup_dev_tick(unsigned int mainTick)
 /* 0 .. 1: how far in the panel is (smoothstep in, hold, smoothstep out) */
 static float shown(void)
 {
-    const int slide = ui_popup_slide_vsyncs(), hold = ui_popup_hold_vsyncs();
+    const int slide = ui_popup_slide_vsyncs(), hold = headHold();
     const int age = (int)s_age;
     float t;
     if (age < slide) {
@@ -239,8 +332,17 @@ static int panel(Panel *pn)
     for (const char *c = p->body; *c; c++) {
         bodyLines += *c == '\n';
     }
+    /* a title of more than one line (a sentence wider than the panel,
+       broken at the push): the lines under the first, as the strip steps
+       them; none for a title of one line */
+    float more = 0.0f, titleEnd = 0.0f;
+    if (strchr(p->title, '\n') != NULL &&
+        ui_menu_text_span(TITLE_SIZE, p->title, UI_VALIGN_BASELINE, NULL, &titleEnd) > 1 &&
+        titleEnd > td) {
+        more = titleEnd - td;
+    }
     const float h =
-        PAD_Y + ta + td + (bodyLines ? GAP_Y + (float)bodyLines * (ba + bd) : 0.0f) + PAD_Y;
+        PAD_Y + ta + td + more + (bodyLines ? GAP_Y + (float)bodyLines * (ba + bd) : 0.0f) + PAD_Y;
     const float k = shown();
     const float right = UI_GRID_W - MARGIN_X + (1.0f - k) * (w + MARGIN_X + 4.0f);
     pn->x1 = right;
@@ -248,12 +350,27 @@ static int panel(Panel *pn)
     pn->y0 = TOP_Y;
     pn->y1 = TOP_Y + h;
     pn->titleBase = TOP_Y + PAD_Y + ta;
-    pn->bodyTop = pn->titleBase + td + GAP_Y;
+    pn->bodyTop = pn->titleBase + td + more + GAP_Y;
     pn->alpha = k;
     return 1;
 }
 
+int ui_popup_has_title(const char *title)
+{
+    for (int i = 0; title != NULL && i < s_count; i++) {
+        if (strcmp(s_queue[(s_head + i) % UI_POPUP_QUEUE].asked, title) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 const char *ui_popup_title(void)
+{
+    return s_count > 0 ? s_queue[s_head].asked : "";
+}
+
+const char *ui_popup_title_shown(void)
 {
     return s_count > 0 ? s_queue[s_head].title : "";
 }

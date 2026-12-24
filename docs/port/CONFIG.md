@@ -211,7 +211,7 @@ keys are handed to the pack loader as its budget, cache size and precache switch
 | key | type | default | read by |
 | --- | --- | --- | --- |
 | `enabled` | bool | `true` | the audio device; `false` keeps the sound driver running with no output (`ICO_AUDIO`) |
-| `volume`, `music`, `effects` | float | `1.0` | 0.0..1.0, the gains (`ICO_AUDIO_VOLUME`, `ICO_AUDIO_MUSIC`, `ICO_AUDIO_EFFECTS`; `port/audio/audio_host.c`) |
+| `volume`, `music`, `effects` | float | `1.0` | 0.0..1.0, the gains (`ICO_AUDIO_VOLUME`, `ICO_AUDIO_MUSIC`, `ICO_AUDIO_EFFECTS`; `port/audio/audio_host.c`). `volume` is Settings > Audio > Volume and `music` Music volume, a tenth a step; the start-up music and its finish sound play at the game's own level times `volume` times `music` (as loud as the game plays the same file), read at each session's begin, and have no volume key of their own; nothing on the start-up screen writes them ([AUDIO.md](AUDIO.md#the-start-up-screens-music)) |
 | `voice` | float | `1.0` | 0.0..1.0, the gain of Ico's and Yorda's voices (`com_v.hd` and the hint voice), Settings > Audio > Voice volume (`ICO_AUDIO_VOICE`; `port/audio/mix_gain.h`); in the first-run template, but never added by a save: a file without it (one from before the row) takes its `effects` value, both at start (`port/platform/host_config.c` exports `effects` as `ICO_AUDIO_VOICE`) and on the Settings row, where an Effects step also moves the voice gain; it keeps no `voice` line until the Voice row is stepped (`port/ui/settings_audio.c`). A file with neither key reads 100 % |
 | `output` | string | `"auto"` | `auto` leaves the PS2's stereo/mono choice to the game and its card; `stereo` or `mono` win over it (`port/game/options.h` (`ico_opt_output_mode`)) |
 | `device` | string | `""` | an output device's name; empty is the system's default (`ICO_AUDIO_DEVICE`; `port/ui/settings.c` (`stepDevice`)) |
@@ -407,18 +407,20 @@ The bindings and the input switches, applied over the defaults at start
 | `touch_mode` | string | `"auto"` | `off`, `auto`, `always`, `always_scenes` |
 | `touch_size` | string | `"medium"` | `small`, `medium`, `large` |
 | `touch_opacity` | number | `75` | 10..100 |
-| `button_pictures` | string | `"auto"` | `auto`, `playstation`, `xbox`, `nintendo`, `wii_classic`, `gamecube`, `joycon`, `ouya`, `dreamcast`, `first_xbox`, `psp_vita`, `wii_remote`, `wii_classic_pro`, `n64`, `xbox_one` (Options > Controls > Button pictures) |
+| `button_pictures` | string | `"auto"` | `auto`, `playstation`, `xbox`, `nintendo`, `wii_classic`, `gamecube`, `joycon`, `ouya`, `dreamcast`, `first_xbox`, `psp_vita`, `wii_remote`, `wii_classic_pro`, `n64`, `xbox_one`, `stadia`, `luna`, `fire`, `ps4`, `shield` (Options > Controls > Button pictures) |
 | `trigger_stages` | bool | `false` | Options > Controls > Trigger stages (the row shows only while a controller with an analog trigger is connected; hidden, it keeps its value): each analog trigger a half pull (`lefttrigger` / `righttrigger`, on at 0.20) and a full pull (`lefttrigger_full` / `righttrigger_full`, on at 0.90), [INPUT.md](INPUT.md#trigger-stages); on a Sony DualSense a trigger whose full pull is bound also gets a resistance step between the two ([INPUT.md](INPUT.md#the-resistance-step-on-a-dualsense)); off, every trigger name reads at half as before; not a simulation key (a pad recording keeps the frame after it); written when it differs from the default or is in the file |
 
 `button_pictures` is not read by the input layer: `port/game/options.c` (`ico_opt_button_pictures`,
 `ico_opt_button_pictures_store`) reads and writes it, and another word reads as `auto` with the
 line `options: [input] button_pictures = "sega" is not one of auto, playstation, xbox, nintendo,
-wii_classic, gamecube, joycon, ouya, dreamcast, first_xbox, psp_vita, wii_remote, wii_classic_pro, n64, xbox_one: auto`. `port/ui/settings_pads.c` resolves it once a frame (`ui_settings_pads_frame`,
+wii_classic, gamecube, joycon, ouya, dreamcast, first_xbox, psp_vita, wii_remote, wii_classic_pro, n64, xbox_one, stadia, luna, fire, ps4, shield: auto`. `port/ui/settings_pads.c` resolves it once a frame (`ui_settings_pads_frame`,
 called by `port/ui/ui_host.c` `ui_host_vsync` and `ui_host_init`): `auto` takes the kind of the
 controller pressed last (`port/input/input.h` `ico_input_last_pad_kind`: Xbox, Nintendo,
-GameCube, Sideways Joy-Con for a single Joy-Con, else PlayStation; never Wii Classic, Ouya,
-Dreamcast, First Xbox, PSP/Vita, Wii Remote + Nunchuk, Wii Classic Controller Pro, Nintendo 64 or
-Xbox One / Series), and a set that `port/ui/pad_glyphs.h` (`pad_glyphs_set_complete`)
+GameCube, Sideways Joy-Con for a single Joy-Con, PlayStation 4 / 5 for SDL's PS4 and PS5 types,
+Stadia, Amazon Luna and NVIDIA SHIELD by the pad's vendor and product ids (`port/input/pad_kind.c`
+`ico_pad_kind_of_ids`), else PlayStation; never Wii Classic, Ouya, Dreamcast, First Xbox,
+PSP/Vita, Wii Remote + Nunchuk, Wii Classic Controller Pro, Nintendo 64, Xbox One / Series or
+Amazon Fire), and a set that `port/ui/pad_glyphs.h` (`pad_glyphs_set_complete`)
 says is not complete reads as `auto` (`controls: button pictures: Xbox is not a complete set:
 Auto`, once a set). A change of the set in force or of where it came from logs `controls: button
 pictures: Xbox (Auto, the last pad used), change 2` or `... Nintendo (chosen in Options), change
@@ -429,7 +431,10 @@ The bindings themselves are `kb.<target>`, `mouse.<target>` and `pad.<target>` f
 (`cross`, `circle`, `lstick_up`, ...; `bindings.c` (`target_names`)), plus `kb.walk`; a value is
 one name or an array of names from `port/input/keys.def`, the mouse buttons and the gamepad
 sources (among them the extra buttons `misc1` .. `misc6` and the full pulls `lefttrigger_full`,
-`righttrigger_full`, none bound by default; [INPUT.md](INPUT.md#trigger-stages)). A key or value that does not parse is logged and skipped (`ico_bindings_set`). The writer
+`righttrigger_full`, none bound by default; [INPUT.md](INPUT.md#trigger-stages); and `touchpad`,
+the click of a PlayStation 4 or 5 pad's touchpad, Select's with `back` by default: `pad.select =
+["back", "touchpad"]`, so a file without a `select` row under `[input.pad]` gets both and one
+that has the row keeps its own sources). A key or value that does not parse is logged and skipped (`ico_bindings_set`). The writer
 puts back only what differs from the defaults or is already in the file
 (`port/input/input.h` (`ico_input_write_bindings`)). [INPUT.md](INPUT.md) has the bindings.
 
@@ -525,7 +530,7 @@ the default back.
 | `stick_speed` | float | `1.0` | every rate of the photo camera times this |
 | `invert_y` | bool | `false` | the looking stick's and the mouse's up and down swapped in photo mode (`ico_photo_invert_y`); `[input] camera_invert_y` never reaches photo mode, so the two never stack; an old `[input] mouse_invert_y`, which also swapped photo mode's mouse, is not carried to it (a file with `mouse_invert_y = true` and no `invert_y` here has photo mode's mouse unswapped) |
 | `hide_ui` | bool | `false` | the help panel hidden at enter; Square saves it |
-| `film_effect` | int | `0` | the Film effect photo mode shows, 0 (off) to 4, or 5 (Deja vu, `ICO_PHOTO_FILM_DEJA`); Right cycles and saves it |
+| `film_effect` | int | `0` | the Film effect photo mode shows, 0 (off) to 4, or 5 (Deja vu, `ICO_PHOTO_FILM_DEJA`); Right cycles and saves it; on a disc without `has_film_effect` 1 to 4 read as off (logged, the key kept) and Right skips them |
 | `png_dir` | string | `"screenshots"` | the captures' folder, inside the user folder |
 
 (`port/game/photo_mode.h`, header comment.)
@@ -665,7 +670,7 @@ store (`backend`, `unlock_credits`):
 | `state_save_at`, `state_load_at`, `state_hash_at` | save states for the headless round trip (`main_host.c`, `port/platform/state.h` `ico_state_dev_set`): `"<Main tick>:<slot 1-4>"` saves (on the pause menu, as any save) and loads once when the tick reaches it; `"<Main tick>"` logs `state: hash <xxh3-64> of arena+gdata+gbss at tick N` each time the tick reaches it, the hash of the game's state with the host's pointers and handles left out ([PLATFORM.md](PLATFORM.md#saving-and-loading), the hash rule); a value that does not parse is logged and ignored |
 | `state_dump_at` | `"<Main tick>"`: each time the tick reaches it, the arena and the game's data and bss written raw to `<states folder>/dump-<tick>-<k>/` (k counts the run's dumps from 1) with `regions.txt` and `masked.txt`, for `tools/state_region_diff.py` (`port/platform/state.h` `ico_state_dev_set_dump`; [PLATFORM.md](PLATFORM.md#saving-and-loading)) |
 | `blend` | the GS blend's path: `fixed`, the default (nothing set exports nothing), the GPU's fixed-function blender on every device; `attachment` or `storage` opts into that exact destination read where the device has it, kept whatever the start-up blend self-test finds; `exact` opts into the best one the device has (the attachment read, else the storage read), logged `rd: blend: [dev] blend = exact: the exact blend is an opt-in; attachment tried` (exported as `ICO_RD_BLEND`) ([RENDER.md](RENDER.md#destination-reads-and-blend-paths)). Where GS state as shader data is on (`uber`, next) the attachment read is in force without this key; a value other than `attachment` or `exact` turns GS state as shader data off |
-| `uber` | GS state as shader data: `auto`, the default, on a tile-based GPU whose Vulkan driver reads the colour attachment in rasterization order (Mali with the ARM extension, Adreno on Turnip; never PowerVR, Qualcomm's own driver or MoltenVK), the blend, the write mask and DATE drawn in the shader through that read so the start-up pipeline set is several times smaller and the blend is the GS's integers; `on` wherever the device has the read (lavapipe, for the tests); `off` never (exported as `ICO_RD_UBER=auto`, `1` or `0`); logged `rd: pipelines: GS state as shader data: on (raster-order read): ...` or `off (<why>)` ([PIPELINES.md](PIPELINES.md#gs-state-as-data)) |
+| `uber` | GS state as shader data: the blend, the write mask and DATE drawn in the shader through the colour attachment read in rasterization order, so the start-up pipeline set is several times smaller and the blend is the GS's integers, where a Vulkan driver has that read and the local read (Mali with the ARM extension, Adreno on Turnip, lavapipe; never PowerVR, Qualcomm's own driver or MoltenVK); `auto`, the default, takes it where a device table row sets `UBER_AUTO`, which none does (the lean entries take only keys without the read: [PIPELINES.md](PIPELINES.md#gs-state-as-data)), so it is off on every device unless asked for; `on` wherever the device has the read; `off` never (exported as `ICO_RD_UBER=auto`, `1` or `0`); logged `rd: pipelines: GS state as shader data: on (raster-order read): ...` or `off (<why>)` ([PIPELINES.md](PIPELINES.md#gs-state-as-data)) |
 | `fog_path` | `inplace`, `copy` or `buffer`: the fog's depth path, tried first; `local`: the device profile's `fogLocal` on (the fog reads the depth in the scene pass by local read), where the device has local read; `inplace`, `copy` and `buffer` turn `fogLocal` off (exported as `ICO_RD_FOG_PATH`) ([RENDER_POST.md](RENDER_POST.md#the-fog-path-and-its-self-test), [RENDER.md](RENDER.md#the-device-profile)). On desktop Vulkan `fogLocal`, `dateStencil` and `fxDstLocal` are on by default, kept by a start-up cost probe; this key, `date_path` or `fx_dst_local` set leaves the probe out ([WORK_BUFFERS.md](WORK_BUFFERS.md#the-desktops-local-read-and-its-probe)) |
 | `date_path` | `stencil`: the device profile's `dateStencil` on (DATE through the stencil bit, by local read), where the device has local read; `snapshot`: off, the R8 DATE snapshot (exported as `ICO_RD_DATE_PATH`) ([RENDER.md](RENDER.md#the-device-profile)) |
 | `store_plan` | `true` / `false`: the device profile's `storePlan`, on for every device class: a pass whose depth no command from it on reads or writes neither loads nor stores the depth and its stencil (DONT_CARE; a tile-based GPU skips the memory traffic, the picture is the same), and the shadow count's colour is neither loaded nor stored while the count is made ([WORK_BUFFERS.md](WORK_BUFFERS.md#the-shadow-counts-colour)); `false` keeps every load and store (exported as `ICO_RD_STORE_PLAN=1` / `0`); the profile's start line and the summary say `depth stores planned` or `depth stores kept ([dev])` ([WORK_BUFFERS.md](WORK_BUFFERS.md#the-store-plan)) |

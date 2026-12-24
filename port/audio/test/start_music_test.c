@@ -14,8 +14,12 @@
  *             sector after the last is the loop start's), several times
  *   blank     a sector with a loop-end block ends the pass there (a blank
  *             tail), and a read error stops it for good (-1)
- *   level     25 % of full scale times Master times Music, clamped; the gain
- *             ramp over a chunk from its first to its last frame
+ *   level     the game's own level (full scale: adpcm_stream_test holds
+ *             it to the game's stream mix) times Master times Music, each
+ *             held to 0..1: the music has no volume of its own; a chunk
+ *             at full Master and Music is the decoder's, sample for
+ *             sample; the gain ramp over a chunk from its first to its
+ *             last frame
  *   state     shown before the disc is known (waits, then the delay from
  *             the shown time), hidden during the fade in (fade out from
  *             where the gain is, then done), toggled Off during the fade in
@@ -33,6 +37,20 @@
  *   order     host_loop.c releases the music (start_music_release_for_game)
  *             before the game's ico_audio_host_init, and the release hook
  *             runs once set
+ *   gong      the finish sound from a bank made here (gong_fixture.h):
+ *             the pitch words, the key-ons at the effect's start read with
+ *             their samples (a note after a wait counted and left out), the
+ *             headers and effects refused; rendered at the stream's rate
+ *             with each note's pan, its peak half of full scale, a looping
+ *             sample's pass faded at its end; mixed over full-scale music
+ *             at level 1 (the level in force with Master and Music at
+ *             100 %) with no sample clipped, the music brought down over
+ *             10 ms first; at each Master step the sum stays within the
+ *             music's own level; nothing added at level 0
+ *   switch    window_switch.c opens the change session before the
+ *             renderer's switch (switchReopen, a switch back inside it) and
+ *             ends it after, before a box shows; window_host.c (its
+ *             "Changing the display") opens none
  *
  * Exit status 0 when every check passes.  Under 0.1 s.
  */
@@ -42,6 +60,7 @@
 #include <string.h>
 
 #include "../start_music.h"
+#include "gong_fixture.h"
 
 static int failures;
 
@@ -288,11 +307,33 @@ static void test_level(void)
 {
     int16_t f[8] = {10000, -10000, 10000, -10000, 10000, -10000, 32767, -32768};
 
-    CHECK(fabs(start_music_level(1.0, 1.0) - 0.25) < 1e-12);
-    CHECK(fabs(start_music_level(0.5, 0.5) - 0.0625) < 1e-12);
+    int i;
+
+    /* the game's own level, under Master and Music */
+    CHECK(START_MUSIC_LEVEL == 1.0);
+    CHECK(start_music_level(1.0, 1.0) == 1.0);
+    CHECK(fabs(start_music_level(0.5, 0.5) - 0.25) < 1e-12);
+    CHECK(fabs(start_music_level(0.5, 1.0) - 0.5) < 1e-12);
     CHECK(start_music_level(0.0, 1.0) == 0.0);
+    CHECK(start_music_level(1.0, 0.0) == 0.0);
     CHECK(fabs(start_music_level(3.0, -1.0)) < 1e-12);
-    CHECK(fabs(start_music_level(2.0, 1.0) - 0.25) < 1e-12);
+    CHECK(start_music_level(2.0, 1.0) == 1.0);
+    CHECK(start_music_level(2.0, 2.0) <= START_MUSIC_LEVEL);
+    for (i = 0; i <= 10; i++) {
+        const double v = (double)i / 10.0;
+
+        /* the music follows each volume in proportion */
+        CHECK(fabs(start_music_level(v, 1.0) - v) < 1e-12);
+        CHECK(fabs(start_music_level(1.0, v) - v) < 1e-12);
+    }
+    {
+        /* at full Master and Music the samples are the decoder's own */
+        int16_t g[8];
+
+        memcpy(g, f, sizeof(g));
+        start_music_apply_gain(g, 4, start_music_level(1.0, 1.0), start_music_level(1.0, 1.0));
+        CHECK(memcmp(g, f, sizeof(g)) == 0);
+    }
     start_music_apply_gain(f, 4, 0.0, 0.5);
     CHECK(f[0] == 0 && f[1] == 0);
     CHECK(f[6] == 16384 && f[7] == -16384);
@@ -491,6 +532,238 @@ static void test_order(const char *host_loop)
     CHECK(rel != NULL && strstr(rel + 1, "start_music_release_for_game();") == NULL);
 }
 
+/* the finish sound, from a bank made here */
+static void test_gong(void)
+{
+    enum { BLOCKS = 40, SAMPLES = BLOCKS * ADPCM_BLOCK_SAMPLES };
+
+    static uint8_t hd[GONG_FX_HD_BYTES], bd[GONG_FX_NOTES_MAX * BLOCKS * 16];
+    static int16_t chunk[2 * 4096];
+    StartGongInfo info;
+    StartGong g;
+    StartGongPlay pl;
+    char err[200];
+    int i, k, peak, left, right, duck, n, most;
+
+    /* the pitch words: a note at its centre plays at 44100 Hz of the SPU's
+       48000, an octave up twice that, an octave down half, a semitone up
+       2^(1/12) */
+    CHECK(start_gong_pitch(60, 0, 60) == 3763);
+    CHECK(start_gong_pitch(60, 0, 72) == 7526);
+    CHECK(start_gong_pitch(60, 0, 48) == 1881);
+    CHECK(abs((int)start_gong_pitch(60, 0, 61) - 3987) <= 1);
+    CHECK(abs((int)start_gong_pitch(60, 0, 59) - 3552) <= 1);
+    CHECK(start_gong_pitch(60, 16, 60) == start_gong_pitch(60, 0, 61));
+
+    /* three notes at the start, each with its sample */
+    gong_fx_make(hd, bd, 3, BLOCKS, 0, 0);
+    err[0] = '\0';
+    CHECK(start_gong_parse(hd, sizeof(hd), bd, sizeof(bd), 0, 0, &info, err, sizeof(err)) == 0);
+    CHECK(info.notes == 3 && info.later == 0);
+    for (i = 0; i < 3 && i < info.notes; i++) {
+        CHECK(info.note[i].note == GONG_FX_BASE + i && info.note[i].velocity == GONG_FX_VELOCITY);
+        CHECK(info.note[i].centre == GONG_FX_BASE + i && info.note[i].fine == 0);
+        CHECK(info.note[i].vag == (uint32_t)(i * BLOCKS * 16) && info.note[i].blocks == BLOCKS);
+        CHECK(info.note[i].volume == 127 && !info.note[i].looping);
+        CHECK(info.note[i].pitch == 3763 && info.note[i].rate == GONG_FX_RATE);
+    }
+    CHECK(info.note[0].pan == 0 && info.note[1].pan == 127 && info.note[2].pan == 64);
+
+    /* rendered at its own rate: every frame the three samples' sum, scaled
+       so the peak is half of full scale; the same left and right (one note
+       hard left, one hard right, one in the middle) */
+    CHECK(start_gong_render(&info, bd, sizeof(bd), GONG_FX_RATE, &g, err, sizeof(err)) == 0);
+    CHECK(g.rate == GONG_FX_RATE && !g.cut);
+    CHECK(g.frames >= SAMPLES && g.frames <= SAMPLES + 1);
+    peak = left = right = 0;
+    for (i = 0; i < g.frames; i++) {
+        left = abs(g.pcm[2 * i]) > left ? abs(g.pcm[2 * i]) : left;
+        right = abs(g.pcm[2 * i + 1]) > right ? abs(g.pcm[2 * i + 1]) : right;
+    }
+    peak = left > right ? left : right;
+    CHECK(peak >= 16382 && peak <= 16383);
+    CHECK(abs(left - right) <= 1);
+    CHECK(g.pcm[2 * 100] > 16000 && g.pcm[2 * 100 + 1] > 16000);
+    CHECK(fabs(START_GONG_PEAK - 0.5) < 1e-12);
+    /* the sum before the scale: (127 + 0 + 120) / 127 of the sample's
+       value on the left (hard left, hard right, the middle's 120) */
+    CHECK(abs(g.peak - GONG_FX_VALUE * 247 / 127) <= 2);
+
+    /* mixed over music at full scale at level 1 (the level in force with
+       Master and Music at 100 %): the music brought to half over the duck,
+       then the gong added: no sample over full scale */
+    duck = (int)(GONG_FX_RATE * START_GONG_DUCK_MS / 1000.0 + 0.5);
+    start_gong_play_begin(&pl, &g);
+    CHECK(pl.duck == duck && !start_gong_play_done(&pl));
+    most = 0;
+    for (n = 0; n < 4; n++) {
+        for (i = 0; i < 2 * 4096; i++) {
+            chunk[i] = 32767;
+        }
+        start_gong_mix(&pl, chunk, 4096, 1.0);
+        if (n == 0) {
+            /* the duck: from the music's level down to half, no step */
+            CHECK(chunk[0] == 32767);
+            CHECK(chunk[2 * (duck / 2)] < 32767 && chunk[2 * (duck / 2)] > 16384);
+            for (i = 1; i < duck; i++) {
+                CHECK(chunk[2 * i] <= chunk[2 * (i - 1)]);
+                CHECK(chunk[2 * (i - 1)] - chunk[2 * i] < 64);
+            }
+            /* then the gong's first frames on top of the music's half */
+            CHECK(chunk[2 * (duck + 100)] > 32000);
+        }
+        for (i = 0; i < 2 * 4096; i++) {
+            most = chunk[i] > most ? chunk[i] : most;
+        }
+    }
+    CHECK(pl.clipped == 0);
+    CHECK(most <= 32767 && most >= 32700);
+    CHECK(start_gong_play_done(&pl) && pl.at == g.frames);
+    /* after its last frame the music stays at its half */
+    CHECK(chunk[2 * 4095] == 16384 || chunk[2 * 4095] == 16383);
+    /* the same with the music's opposite sign */
+    start_gong_play_begin(&pl, &g);
+    for (n = 0; n < 4; n++) {
+        for (i = 0; i < 2 * 4096; i++) {
+            chunk[i] = -32768;
+        }
+        start_gong_mix(&pl, chunk, 4096, 1.0);
+    }
+    CHECK(pl.clipped == 0);
+    /* over silence at Master 50 % and Music 50 %: a quarter of the gong */
+    start_gong_play_begin(&pl, &g);
+    memset(chunk, 0, sizeof(chunk));
+    start_gong_mix(&pl, chunk, 4096, start_music_level(0.5, 0.5));
+    CHECK(chunk[0] == 0 && chunk[2 * (duck - 1)] == 0);
+    CHECK(abs(chunk[2 * (duck + 100)] - g.pcm[2 * 100] / 4) <= 1);
+    /* and at Master and Music 100 %: the gong as rendered, its peak half of
+       full scale */
+    start_gong_play_begin(&pl, &g);
+    memset(chunk, 0, sizeof(chunk));
+    start_gong_mix(&pl, chunk, 4096, start_music_level(1.0, 1.0));
+    CHECK(chunk[2 * (duck + 100)] == g.pcm[2 * 100] && pl.clipped == 0);
+    /* and over the music at that level's own peak (a full-scale stream
+       times the level), at each tenth of Master: the sum never passes the
+       music's level, so never full scale, and nothing is held */
+    for (k = 0; k <= 10; k++) {
+        const double lv = start_music_level((double)k / 10.0, 1.0);
+        const int top = (int)(32767.0 * lv + 0.5);
+
+        start_gong_play_begin(&pl, &g);
+        most = 0;
+        for (n = 0; n < 4; n++) {
+            for (i = 0; i < 2 * 4096; i++) {
+                chunk[i] = (int16_t)top;
+            }
+            start_gong_mix(&pl, chunk, 4096, lv);
+            for (i = 0; i < 2 * 4096; i++) {
+                most = abs(chunk[i]) > most ? abs(chunk[i]) : most;
+            }
+        }
+        CHECK(pl.clipped == 0 && start_gong_play_done(&pl));
+        CHECK(most <= top + 1);
+        CHECK(most <= 32767);
+    }
+    /* level 0 (Master or Music at 0): nothing added */
+    start_gong_play_begin(&pl, &g);
+    memset(chunk, 0, sizeof(chunk));
+    start_gong_mix(&pl, chunk, 4096, 0.0);
+    for (i = 0, most = 0; i < 2 * 4096; i++) {
+        most = abs(chunk[i]) > most ? abs(chunk[i]) : most;
+    }
+    CHECK(most == 0 && pl.clipped == 0);
+    /* no gong: the chunk untouched, done at once */
+    start_gong_play_begin(&pl, NULL);
+    chunk[0] = 1234;
+    start_gong_mix(&pl, chunk, 4096, 1.0);
+    CHECK(chunk[0] == 1234 && start_gong_play_done(&pl));
+    start_gong_free(&g);
+    CHECK(g.pcm == NULL && g.frames == 0);
+
+    /* at another rate: as long in time */
+    CHECK(start_gong_render(&info, bd, sizeof(bd), 22050, &g, err, sizeof(err)) == 0);
+    CHECK(abs(g.frames - SAMPLES / 2) <= 2 && g.rate == 22050);
+    start_gong_free(&g);
+    CHECK(start_gong_render(&info, bd, sizeof(bd), 100, &g, err, sizeof(err)) == -1);
+    CHECK(g.pcm == NULL);
+
+    /* a note after a wait is counted and left out; a looping sample plays
+       one pass, its end faded */
+    gong_fx_make(hd, bd, 2, BLOCKS, 1, 1);
+    CHECK(start_gong_parse(hd, sizeof(hd), bd, sizeof(bd), 0, 0, &info, err, sizeof(err)) == 0);
+    CHECK(info.notes == 2 && info.later == 1 && info.note[0].looping && !info.note[1].looping);
+    CHECK(start_gong_render(&info, bd, sizeof(bd), GONG_FX_RATE, &g, err, sizeof(err)) == 0);
+    CHECK(g.cut && g.frames >= SAMPLES && g.frames <= SAMPLES + 1);
+    /* (this pass is shorter than the fade: the whole of it slopes down) */
+    CHECK(g.pcm[0] >= 16382 && g.pcm[2 * 100] < g.pcm[0] && g.pcm[2 * 100] > 0);
+    CHECK(abs(g.pcm[2 * (g.frames - 1)]) < 200);
+    start_gong_free(&g);
+
+    /* refused, each with its reason: not a bank header, no such program or
+       tone, a sample with no end, an effect with no note, a short file */
+    gong_fx_make(hd, bd, 3, BLOCKS, 0, 0);
+    err[0] = '\0';
+    CHECK(start_gong_parse(hd, sizeof(hd), bd, sizeof(bd), 1, 0, &info, err, sizeof(err)) == -1);
+    CHECK(err[0] != '\0' && info.notes == 0);
+    CHECK(start_gong_parse(hd, 0x40, bd, sizeof(bd), 0, 0, &info, err, sizeof(err)) == -1);
+    CHECK(start_gong_parse(NULL, 0, bd, sizeof(bd), 0, 0, &info, err, sizeof(err)) == -1);
+    CHECK(start_gong_parse(hd, sizeof(hd), bd, sizeof(bd), 0, -1, &info, err, sizeof(err)) == -1);
+    hd[0x0C] ^= 0xFF;
+    CHECK(start_gong_parse(hd, sizeof(hd), bd, sizeof(bd), 0, 0, &info, err, sizeof(err)) == -1);
+    hd[0x0C] ^= 0xFF;
+    bd[(3 * BLOCKS - 1) * 16 + 1] = 0; /* the last sample's end flag gone */
+    err[0] = '\0';
+    CHECK(start_gong_parse(hd, sizeof(hd), bd, sizeof(bd), 0, 0, &info, err, sizeof(err)) == -1);
+    CHECK(strstr(err, "no end") != NULL);
+    gong_fx_make(hd, bd, 0, BLOCKS, 0, 0);
+    err[0] = '\0';
+    CHECK(start_gong_parse(hd, sizeof(hd), bd, sizeof(bd), 0, 0, &info, err, sizeof(err)) == -1);
+    CHECK(strstr(err, "keys no note") != NULL);
+    /* an event the reader does not know */
+    gong_fx_make(hd, bd, 1, BLOCKS, 0, 0);
+    hd[0x80 + 8] = 0xF3;
+    CHECK(start_gong_parse(hd, sizeof(hd), bd, sizeof(bd), 0, 0, &info, err, sizeof(err)) == -1);
+    CHECK(strstr(err, "does not know") != NULL);
+}
+
+static char *slurp(const char *path)
+{
+    static char text[2][1 << 21];
+    static int k;
+    FILE *f = fopen(path, "rb");
+    char *t = text[k++ & 1];
+    size_t n;
+
+    CHECK(f != NULL);
+    if (f == NULL) {
+        return NULL;
+    }
+    n = fread(t, 1, sizeof(text[0]) - 1, f);
+    fclose(f);
+    t[n] = '\0';
+    return t;
+}
+
+/* window_switch.c: the change session around the switch, window_host.c none */
+static void test_switch(void)
+{
+    const char *sw = slurp(ICO_WINDOW_SWITCH_SRC);
+    const char *host = slurp(ICO_WINDOW_HOST_SRC);
+    const char *fn = sw != NULL ? strstr(sw, "\nint ico_window_switch_backend(") : NULL;
+    const char *begin = fn != NULL ? strstr(fn, "start_music_host_change_begin();") : NULL;
+    const char *call = begin != NULL ? strstr(begin, "switchReopen(") : NULL;
+    const char *end = call != NULL ? strstr(call, "start_music_host_change_end();") : NULL;
+    const char *box = end != NULL ? strstr(end, "SDL_ShowSimpleMessageBox(") : NULL;
+    const char *body = sw != NULL ? strstr(sw, "\nstatic int switchReopen(") : NULL;
+
+    CHECK(fn != NULL && begin != NULL && call != NULL && end != NULL && box != NULL);
+    /* the switch and its switch back inside the session */
+    CHECK(body != NULL && strstr(body, "ico_window_reopen(name") != NULL &&
+          strstr(body, "ico_window_reopen(old") != NULL);
+    CHECK(sw != NULL && body != NULL && strstr(sw, "ico_window_reopen(") > body);
+    CHECK(host != NULL && strstr(host, "start_music_host_change_begin") == NULL);
+}
+
 int main(int argc, char **argv)
 {
     test_track();
@@ -501,6 +774,8 @@ int main(int argc, char **argv)
     test_state();
     test_ending_and_cut();
     test_order(argc > 1 ? argv[1] : ICO_HOST_LOOP_SRC);
+    test_gong();
+    test_switch();
     if (failures != 0) {
         printf("start_music: %d failure(s)\n", failures);
         return 1;

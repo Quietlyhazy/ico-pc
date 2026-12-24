@@ -90,6 +90,67 @@ static int read_file(IcoLegacyRead rd, void *user, const char *dir, const char *
     return 0;
 }
 
+/* whether the manifest's text [m, m + n) has the line "file <file> ..." */
+static int manifest_lists(const char *m, size_t n, const char *file)
+{
+    const char *p = m, *end = m + n;
+    const size_t k = strlen(file);
+
+    while (p < end) {
+        const char *le;
+        const char *next = line_of(p, end, &le);
+
+        if ((size_t)(le - p) > 6 + k && memcmp(p, "file ", 5) == 0 && memcmp(p + 5, file, k) == 0 &&
+            p[5 + k] == ' ') {
+            return 1;
+        }
+        p = next;
+    }
+    return 0;
+}
+
+/* the table's symbol file, inflated: ICO_LEGACY_SYMS, and its second part
+   ICO_LEGACY_SYMS ".1" after it when the manifest lists one (a file over
+   the repository's cap for one file is kept in two parts of one gzip
+   stream).  The text (malloc'd), or NULL with why. */
+static char *read_syms(IcoLegacyRead rd, void *user, const char *name, const char *man,
+                       size_t man_n, size_t *out_n, char *why, size_t why_n)
+{
+    void *gz = NULL, *more = NULL;
+    size_t gz_n = 0, more_n = 0;
+    char *txt;
+
+    *out_n = 0;
+    if (read_file(rd, user, name, ICO_LEGACY_SYMS, &gz, &gz_n, why, why_n) != 0) {
+        return NULL;
+    }
+    if (manifest_lists(man, man_n, ICO_LEGACY_SYMS ".1")) {
+        void *both;
+
+        if (read_file(rd, user, name, ICO_LEGACY_SYMS ".1", &more, &more_n, why, why_n) != 0) {
+            free(gz);
+            return NULL;
+        }
+        both = realloc(gz, gz_n + more_n + 1);
+        if (both == NULL) {
+            free(gz);
+            free(more);
+            say(why, why_n, "no memory");
+            return NULL;
+        }
+        gz = both;
+        memcpy((char *)gz + gz_n, more, more_n);
+        gz_n += more_n;
+        free(more);
+    }
+    txt = ico_symtab_gunzip(gz, gz_n, out_n);
+    free(gz);
+    if (txt == NULL) {
+        say(why, why_n, "its symbol file " ICO_LEGACY_SYMS " does not inflate");
+    }
+    return txt;
+}
+
 static uint32_t get32(const uint8_t *p)
 {
     return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
@@ -99,8 +160,8 @@ IcoLegacyTable *ico_legacy_load(IcoLegacyRead rd, void *user, const char *name, 
                                 size_t why_n)
 {
     IcoLegacyTable *t = (IcoLegacyTable *)calloc(1, sizeof *t);
-    void *man = NULL, *gz = NULL, *sec = NULL, *idx = NULL, *runs = NULL;
-    size_t man_n = 0, gz_n = 0, sec_n = 0, idx_n = 0, runs_n = 0, text_n = 0, files = 0;
+    void *man = NULL, *sec = NULL, *idx = NULL, *runs = NULL;
+    size_t man_n = 0, sec_n = 0, idx_n = 0, runs_n = 0, text_n = 0, files = 0;
     long text_index = 1; /* a manifest without the line: the first format */
     int carry_listed = 0;
     char *syms = NULL;
@@ -161,8 +222,36 @@ IcoLegacyTable *ico_legacy_load(IcoLegacyRead rd, void *user, const char *name, 
         goto fail;
     }
     if (t->record == 3) {
+        /* a format 3 record names its own words: the code hashes, and the
+           version's symbol file when the table keeps it (the newest
+           release's): the load's namesake rule (state_xbuild.h
+           ICO_XB_NAMESAKE_RULE) reads that version's functions from it
+           (ico_legacy_symtab) */
         t->n_run = 0;
-        goto hashes; /* a format 3 record names its own words: the code hashes alone */
+        if (manifest_lists((const char *)man, man_n, ICO_LEGACY_SYMS)) {
+            t->syms = read_syms(rd, user, name, (const char *)man, man_n, &t->syms_n, why, why_n);
+            if (t->syms == NULL) {
+                goto fail;
+            }
+        } else if (manifest_lists((const char *)man, man_n, ICO_LEGACY_NAMESAKES)) {
+            /* an earlier release's: its symbol file's lines for the
+               functions of a repeated name, which the namesake rule reads
+               as it reads the whole file (state_legacy.h) */
+            void *gz = NULL;
+            size_t gz_n = 0;
+
+            if (read_file(rd, user, name, ICO_LEGACY_NAMESAKES, &gz, &gz_n, why, why_n) != 0) {
+                goto fail;
+            }
+            t->syms = ico_symtab_gunzip(gz, gz_n, &t->syms_n);
+            free(gz);
+            if (t->syms == NULL) {
+                say(why, why_n, "its namesakes file " ICO_LEGACY_NAMESAKES " does not inflate");
+                goto fail;
+            }
+            t->namesakes_only = 1;
+        }
+        goto hashes;
     }
     if (text_index != ICO_LEGACY_TEXT_INDEX) {
         if (why != NULL && why_n > 0) {
@@ -173,13 +262,8 @@ IcoLegacyTable *ico_legacy_load(IcoLegacyRead rd, void *user, const char *name, 
         }
         goto fail;
     }
-    if (read_file(rd, user, name, ICO_LEGACY_SYMS, &gz, &gz_n, why, why_n) != 0 ||
-        read_file(rd, user, name, "sections.txt", &sec, &sec_n, why, why_n) != 0) {
-        goto fail;
-    }
-    syms = ico_symtab_gunzip(gz, gz_n, &syms_n);
-    if (syms == NULL) {
-        say(why, why_n, "its symbol file " ICO_LEGACY_SYMS " does not inflate");
+    syms = read_syms(rd, user, name, (const char *)man, man_n, &syms_n, why, why_n);
+    if (syms == NULL || read_file(rd, user, name, "sections.txt", &sec, &sec_n, why, why_n) != 0) {
         goto fail;
     }
     t->syms = (char *)malloc(syms_n + sec_n + 2);
@@ -363,7 +447,6 @@ hashes:
         }
     }
     free(man);
-    free(gz);
     free(sec);
     free(idx);
     free(runs);
@@ -372,7 +455,6 @@ hashes:
     return t;
 fail:
     free(man);
-    free(gz);
     free(sec);
     free(idx);
     free(runs);
@@ -523,4 +605,129 @@ int ico_legacy_strings(IcoLegacyRead rd, void *user, const char *name, uint64_t 
         return -1;
     }
     return n;
+}
+
+/* one file of rows ("locals.z", "jumps.z") into out (appended; its text
+   kept in *str): 0, or -1 with why */
+static int locals_file(IcoLegacyRead rd, void *user, const char *name, const char *file,
+                       IcoLegacyLocals *out, size_t *cap, char **str, char *why, size_t why_n)
+{
+    void *z = NULL;
+    size_t z_n = 0, txt_n = 0;
+    char *txt, *p, *end;
+
+    if (read_file(rd, user, name, file, &z, &z_n, why, why_n) != 0) {
+        return -1;
+    }
+    txt = (char *)inflate_raw(z, z_n, &txt_n);
+    free(z);
+    if (txt == NULL) {
+        say(why, why_n,
+            strcmp(file, "jumps.z") == 0 ? "its jumps.z does not inflate"
+                                         : "its locals.z does not inflate");
+        return -1;
+    }
+    *str = txt; /* every line ends in a newline, made its end below */
+    p = txt;
+    end = p + txt_n;
+    while (p < end) {
+        char *nl = memchr(p, '\n', (size_t)(end - p)), *key;
+        unsigned long long a = 0, s = 0, h = 0;
+        unsigned o = 0;
+        int k = 0;
+
+        if (nl == NULL) {
+            break;
+        }
+        *nl = '\0';
+        if (sscanf(p, "%llx %llx %llx %u %n", &a, &s, &h, &o, &k) != 4 || k == 0 || s == 0 ||
+            a + s < a || p[k] == '\0' || strchr(p + k, ' ') != NULL) {
+            break;
+        }
+        key = p + k;
+        if (out->n == *cap) {
+            IcoLegacyLocal *g;
+
+            *cap = *cap ? *cap * 2 : 256;
+            g = (IcoLegacyLocal *)realloc(out->row, *cap * sizeof *g);
+            if (g == NULL) {
+                break;
+            }
+            out->row = g;
+        }
+        out->row[out->n].off = a;
+        out->row[out->n].size = s;
+        out->row[out->n].hash = h;
+        out->row[out->n].ordinal = o;
+        out->row[out->n].key = key;
+        out->n++;
+        p = nl + 1;
+    }
+    if (p < end) {
+        say(why, why_n,
+            strcmp(file, "jumps.z") == 0 ? "its jumps.z is damaged" : "its locals.z is damaged");
+        return -1;
+    }
+    return 0;
+}
+
+static int local_cmp(const void *x, const void *y)
+{
+    const IcoLegacyLocal *a = (const IcoLegacyLocal *)x, *b = (const IcoLegacyLocal *)y;
+
+    return a->off < b->off ? -1 : a->off > b->off ? 1 : 0;
+}
+
+long ico_legacy_locals(IcoLegacyRead rd, void *user, const char *name, IcoLegacyLocals *out,
+                       char *why, size_t why_n)
+{
+    void *man = NULL;
+    size_t man_n = 0, cap = 0, i;
+    int listed = 0, jumps = 0, bad;
+    const char *m, *me;
+
+    memset(out, 0, sizeof *out);
+    if (rd == NULL || read_file(rd, user, name, "manifest.txt", &man, &man_n, why, why_n) != 0) {
+        return -1;
+    }
+    m = (const char *)man;
+    me = m + man_n;
+    while (m < me) {
+        const char *le;
+        const char *next = line_of(m, me, &le);
+
+        listed |= le - m > 14 && memcmp(m, "file locals.z ", 14) == 0;
+        jumps |= le - m > 13 && memcmp(m, "file jumps.z ", 13) == 0;
+        m = next;
+    }
+    free(man);
+    if (!listed) {
+        return 0;
+    }
+    if (locals_file(rd, user, name, "locals.z", out, &cap, &out->str, why, why_n) != 0 ||
+        (jumps && locals_file(rd, user, name, "jumps.z", out, &cap, &out->str2, why, why_n) != 0)) {
+        ico_legacy_locals_free(out);
+        return -1;
+    }
+    if (jumps) {
+        qsort(out->row, out->n, sizeof *out->row, local_cmp);
+    }
+    bad = out->n == 0;
+    for (i = 1; !bad && i < out->n; i++) {
+        bad = out->row[i - 1].off + out->row[i - 1].size > out->row[i].off; /* out of order */
+    }
+    if (bad) {
+        ico_legacy_locals_free(out);
+        say(why, why_n, jumps ? "its locals.z or jumps.z is damaged" : "its locals.z is damaged");
+        return -1;
+    }
+    return (long)out->n;
+}
+
+void ico_legacy_locals_free(IcoLegacyLocals *l)
+{
+    free(l->row);
+    free(l->str);
+    free(l->str2);
+    memset(l, 0, sizeof *l);
 }

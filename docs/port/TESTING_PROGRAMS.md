@@ -50,7 +50,10 @@ D3D12 and a Vulkan device without the dynamic state; `rd_mesh_static.1of4` is `r
   behind closing what it opens) (`audio_open`). Its one wall-clock check is the shutdown's bound.
 - `audio_queue_test.c` (window build): the output on the game's clock (`out_sdl.c`'s push) on a
   device-less SDL stream: the cushion, the refill after a dry queue and its ramp with frames still
-  queued, plain silence after a queue run empty, the trim and the drop limit (`audio_queue`).
+  queued, plain silence after a queue run empty, the trim and the drop limit; and the pause's holders
+  (`pause_hold.h`): the rule, the app back from the background inside a change of graphics
+  (nothing resumed until the change ends), a change that ends in the background (paused until
+  the return), a save state's load while held and with no holder (`audio_queue`).
 - `libsd_irx_test.c`: the LIBSD.IRX reader on a synthetic module, its structural checks and its
   fallback (`libsd_irx`).
 - `mix_gain_test.c`: the music, effects and film gains, every fixed volume word unchanged at 100 %
@@ -66,10 +69,19 @@ D3D12 and a Vulkan device without the dynamic state; `rd_mesh_static.1of4` is `r
 - `start_music_test.c`: the start-up screen's music without SDL, a thread or a disc
   (`start_music.h`), on synthetic `.int` streams: the `adpcmFile` record read and the records
   refused, the stereo and mono decode sector by sector, the loop seam frame for frame, a blank
-  tail and a read error, the level (25 % of full scale times Master times Music) and the gain
-  ramp, the state (the delay from the shown time, the fades, the toggle, no sound possible), the
+  tail and a read error, the level (the game's own, full scale, times Master times Music; a chunk
+  at 100 % and 100 % the decoder's sample for sample) and the gain ramp, the state (the delay from the shown time, the fades, the toggle, no sound possible), the
   game's start next (the fade out, then done for good), the cut at the release, and that
-  `host_loop.c` releases the music before `ico_audio_host_init` (`start_music`; under 0.1 s).
+  `host_loop.c` releases the music before `ico_audio_host_init`, the finish sound on a bank made
+  in memory (`gong_fixture.h`: the pitch words; the effect's key-ons read with their tone entries
+  and samples, a note after a wait counted and left out; a header that is not a bank, a missing
+  program or tone, a sample with no end, an effect with no note and an unknown event refused; the
+  render at the stream's rate with each note's pan and its peak at half of full scale, a looping
+  sample's one pass faded; the mix over music at full scale at level 1 (Master and Music at
+  100 %) with no sample held to full scale, the music brought down over 10 ms first; the sum
+  within the music's level at each tenth of Master; nothing added at level 0), and that `window_switch.c` opens the change session
+  before the renderer's switch and its switch back and ends it before a box, while
+  `window_host.c` ("Changing the display") opens none (`start_music`; under 0.1 s).
   [AUDIO.md](AUDIO.md#the-start-up-screens-music).
 - `volume_test.c`: the output volume's mapping, clamp and integer scaling (`volume`).
 
@@ -195,14 +207,34 @@ D3D12 and a Vulkan device without the dynamic state; `rd_mesh_static.1of4` is `r
   on the thread, the sync reader (`cdvd_host`; under the TSAN preset where it is built).
 - `sha1.h` is the tests' SHA-1.
 
+## port/diagnose/test
+
+The diagnostic program's tests (`diagnose_child`, `diagnose_report`, `diagnose_verdict`; desktop
+Linux only) are listed with the program: [DIAGNOSE.md](DIAGNOSE.md#the-tests).
+
 ## port/fmv/test
 
 - `fmv_fields_test.c`: with the disc, every `.pss` demuxed whole and its pictures' field flags and
   cadence counted (`fmv_fields`).
-- `fmv_test.c`: the player's parts without the game: a synthetic PSS, the demuxer, the decoder
-  (`fmv`).
+- `fmv_test.c`: the player's parts without the game: a synthetic PSS, the demuxer, the decoder,
+  the display timing, and the late rule (a keeping-up device's fields with jitter around one
+  vsync and bursts of fifteen hitches never latch it, 105 to 149 ms fields latch it at the
+  sixteenth, the limits to the nanosecond, the way back after 120 quick fields) with the
+  `fmv: times` line's text (`fmv`).
 - `rd_video_test.c`: `rd_video.c` on [rd](ARCHITECTURE.md#terms)'s headless device, pictures in and
-  the present target read back (`rd_video`, `rd_video_mali`).
+  the present target read back (`rd_video`, `rd_video_mali`); its first-use case holds a movie's
+  first clear to the field pass's two draws off screen (none counted as a movie's picture, the
+  clear's own picture its colour alone), the first field after it to no new texture and the next
+  clear to no draw ([FMV.md](FMV.md#the-first-field)); its late case hands fields to a
+  render thread of the test's own (a job that is not waited for runs at the next drain): the field
+  handed over is the waited field's picture byte for byte with the overlay's layers collected at
+  the hand-over, the fields behind it are left out, and without a render thread the field waits.
+  Its order case runs the jobs on a second thread (`ico_thread`; the host's post hands each job to
+  a worker): stopped at a late field's job end (`rd__thread_test_hook` at
+  `RD_THREAD_HOOK_POST_END`, everything of the job done but its busy flag's clear) the flag is
+  still set and the game thread's next field is left out with no layers collected; then 24 fields
+  are handed over as soon as the flag clears, and the overlay is called once for each on the game
+  thread and never on the worker.
 - `rd_video_window_test.c`: the renderer's output following the swapchain on SDL's offscreen
   driver when the window is resized (`rd_video_window`); the same on an OpenGL window
   (`rd_video_window_gl`: `ICO_RHI_BACKEND=opengl`, the window made with `SDL_WINDOW_OPENGL`,
@@ -282,6 +314,16 @@ D3D12 and a Vulkan device without the dynamic state; `rd_mesh_static.1of4` is `r
   skips, records outside the arena not read, the arena and the object table byte-identical after
   every check, the `camera:` line and its Frame rate gate, a pending cut, photo mode and forgetting
   (`camera_wall_stage`).
+- `motion_viewer_test.c`: the Debug menu's Motion Viewer (`ico2/sugipon/src/motionViewer.c`) over
+  the game's allocator (`fumi/ios/memory.c`) and the menu's gate (`debug_menu_gate.c`), all
+  compiled in, the motion code, the objects and the list window stubbed, the orient rows the
+  test's own. On each of the seven discs and each object row: the tool chosen while an area loads
+  does not run, opens once it is up, and Circle on the object, a motion and an orient row builds
+  the orient list in a block that holds the host's rows, so the rows read back whole, the request
+  carries the first row's kind and the game's next allocations and frees pass with no assert
+  (with the PS2's `n * 8` bytes the next allocation stops at check 598); lists of 0, 1, 2 and 69
+  rows; an area change with the list up, after which the viewer starts at its object list and
+  leaves the new area's memory alone; the allocator's line at check 598 (`motion_viewer`).
 - `collision_carrier_test.c`: a display object whose model has no parts but which carries a
   collision (`ico2/common/src/DObj.c` `initPolygonState`'s PC-port block), with DObj.c, the
   allocator over the EE RAM arena, the field collision and the matrix stack and tables compiled in
@@ -617,7 +659,8 @@ guarded blow and a knock-down each flashing red, the game's pause holding a hit'
   three 2001 discs' boots (above).
 - `photo_test.c`: photo mode's state and both cameras, identity, moves, limits; the Film effect's
   cycle off, 1 to 4, Deja vu (5), off, `film_effect = 5` read back as Deja vu and a value past it
-  as off (`photo`).
+  as off; on the USA disc (no Film effect) `film_effect = 3` read as off with the key kept and
+  Right going off, Deja vu, off (`photo`).
 - `poly_flat_test.c`: `IsPointIsInScreen`'s x bound is the 4:3 half width at every native width
   (`poly_flat`).
 - `shadow_spawn_test.c`: the depth a shadow rises from, read at the generator kind's word as the
@@ -648,7 +691,7 @@ guarded blow and a knock-down each flashing red, the game's pause holding a hit'
 
 - `input_record_test.c`: the pad recording's format, round trip through the script reader, the
   change-only rule and the sample point (`input_record`).
-- `input_test.c`: the `[touch]` tables onto the layout edits and back (the `format` key, a file without the key reading `hidden` and `o0` as Off, rewritten as `off`), bindings from config text, dead zone, quantisation, the stick fix, merging, the The hint target (`ICO_T_HINT`): unbound by default, `kb.hint`/`pad.hint`/`mouse.hint` from config text, `hint_down` from a key, a mouse button or a gamepad source (not with the gamepad off), the pad frame unchanged, one source one action with the hint, the row text, the keyboard for player 2 (`test_kb2`), an old `[touch]` file kept byte for byte, the shortcuts (`test_shortcuts`: their names and order after the hint, F5 to F10 named and F11 and F12 not, the defaults F5, F9 and F6 on the keyboard alone, `kb2.state_save` refused, `shortcut_down` from a key (also with `[input] keyboard` off), a mouse button (only with the mouse on) and a gamepad source, the positional bit for a face or d-pad source alone, the pad frame and the menus' word unchanged, no swap into a shortcut row while the hint keeps its swap, `state_save = "F7"` parsed, a default table writing no row and a changed one writing one) (`input`).
+- `input_test.c`: the `[touch]` tables onto the layout edits and back (the `format` key, a file without the key reading `hidden` and `o0` as Off, rewritten as `off`), bindings from config text, dead zone, quantisation, the stick fix, merging, the The hint target (`ICO_T_HINT`): unbound by default, `kb.hint`/`pad.hint`/`mouse.hint` from config text, `hint_down` from a key, a mouse button or a gamepad source (not with the gamepad off), the pad frame unchanged, one source one action with the hint, the row text, the keyboard for player 2 (`test_kb2`), an old `[touch]` file kept byte for byte, the shortcuts (`test_shortcuts`: their names and order after the hint, F5 to F10 named and F11 and F12 not, the defaults F5, F9 and F6 on the keyboard alone, `kb2.state_save` refused, `shortcut_down` from a key (also with `[input] keyboard` off), a mouse button (only with the mouse on) and a gamepad source, the positional bit for a face or d-pad source alone, the pad frame and the menus' word unchanged, no swap into a shortcut row while the hint keeps its swap, `state_save = "F7"` parsed, a default table writing no row and a changed one writing one), the touchpad (`test_touchpad`: the name `touchpad`, Select's second default source beside Back, a file without a Select row getting both and one with it keeping its own), the debug camera tools' second controller (`test_debug_pad2`: with port 1 empty a claim this tick or the one before gives port 1 the first player's buttons, menu word and sticks and port 0 only Select, a claim two ticks old none, the buttons held at the hand-back up until let go, a second controller never routed; a pad script routed as the live pad is, port 1 the script's buttons, menu word and sticks and port 0 only Select, the claim kept across the script's end and with the run not live, a replay capsule's second port never replaced) (`input`).
   [libpad](ARCHITECTURE.md#terms) buffer, rumble, Escape, whether Start opens the pause menu (the page
   shortcuts' tap: the play layout only, not a scene) (`input`).
 - `mouse_camera_test.c`: the mouse camera's speed and range for the hand camera (`mouse_camera`).
@@ -732,7 +775,16 @@ without the probe: row 1 as before), a relaunch counting nothing in the row but 
   starts: the renderer's start step, the start-up shader set's first (`window: shaders: the
   start-up set begins, 1 of 16`), its quarters (4, 8, 12 of 16, once each; none for the shaders
   between them nor for a pipeline's call with the same count), its end (`the start-up set is
-  over, 16 made in 4.0 s`, once), the pipeline set's step (`ico_diag_shader_set`).
+  over, 16 made in 4.0 s`, once), the pipeline set's step (`ico_diag_shader_set`); issue 248:
+  under the fog self-test's step, three start-up checks (`ico_diag_switch_check`; two draw
+  nothing for 1.2 s, one begins a picture every 0.5 s), 3.9 s in all against the 2 s watch, end
+  in exit 0 with the once-a-switch line that the checks ran past half the limit; a check that ends
+  and one that begins a picture and is then silent end the run with exit 4, the WATCHDOG line
+  naming the fog self-test's step and the line before it counting one check ended and one
+  picture since the step and naming the silent check; `playchecks` (issue 243's question): in
+  play with ticks stopped at 1 and a 1 s later limit, three checks of 0.8 s each (begun, a
+  picture, ended) pass 2.4 s with no fire, the progress counter at 9; a check that then stays
+  silent fires the later limit (`no new Main tick for 1 s (the last was tick 1, progress 10)`).
 - `share_report_test.c`: an rc build's Share a bug report's files over a fake logs and dumps
   folder: the log, the run before's when there, the newest dump zip by modification time (a loss
   zip included, an `.rddump` left out), the newest `-present.png`, the newest `report-*.zip` (not
@@ -775,7 +827,7 @@ without the probe: row 1 as before), a relaunch counting nothing in the row but 
   30, and the host's choice of rows (`bench_rows.h`: families, parts of names without case, the
   baseline always, `all`, the refusals) (`bench_plan`).
 - `flick_watch_test.c`: the flicker watch's rule (`flick_watch.h`;
-  [ANDROID_DIAGNOSTICS.md](ANDROID_DIAGNOSTICS.md#the-flicker-watch)) over made-up sequences of
+  [ANDROID_DIAGNOSTICS_FLICKER.md](ANDROID_DIAGNOSTICS_FLICKER.md#the-flicker-watch)) over made-up sequences of
   tile means at 35 x 16: a jump and return in 20 tiles found at its return with its box, size,
   length and the pending jump it resolves, and again in a drift of the whole picture; a swinging
   part of the picture, a moving edge, a cut, a flash cut, a fade, lightning over the picture or
@@ -827,7 +879,14 @@ without the probe: row 1 as before), a relaunch counting nothing in the row but 
   at the start; `ico_remove_tree` taking hidden files; the suggested file name (`backup`).
 - `report_test.c` (ctest `report`): the bug report's zip (`ico_report_write`): a stored loss dump is deflated when the report takes it (issue 123's 28 MB stored loss zip made a report over GitHub's 25 MB attachment limit), the slow-scene zip is stored as it is, both read back byte for byte with miniz The logs folder's `last-run.txt` and `last-run-previous.txt` go into the zip byte for byte, and a report without them has neither entry; so do `exit-info.txt` and the exit trace `ico_report_set_exit_info` names, with the verdict line after `report.txt`'s memory line, and a report after `ico_report_set_exit_info("", "")` has neither. The RetroAchievements account's file in the user folder (`retroachievements-account.txt`) never goes in, by name or by its token, while `config.toml` beside it does.
 - `exit_info_test.c` (ctest `exit_info`): how the previous run ended (`port/platform/exit_info.h`, issue 215): every `ApplicationExitInfo` reason's constant name and words (the public SDK's 0-16; a signal 9 with and without the device's low-memory report, an exit code, 17, 42 and -1 printed as their numbers), the importances; the record text (the header lines, a trace name and a failed copy's `!` text, ten new records of which the newest eight are kept newest first, two not newer than the last seen, five malformed lines, a description and a summary cut to their room, Android before 11, a failed read, no text, an empty text), the trace names, the seen file; the activity file's note and loss line; the verdict's precedence table (a crash, device loss, GPU hang, watchdog and clean end of `last-run.txt`, the activity file's loss and hang lines, the record of `last-run.txt`'s pid, a torn end, the files alone with no record, off Android, Android before 11, a failed read, no `last-run.txt`, neither file, another format, a new boot id); the two issue 215 runs word for word; the longest inputs within `EXIT_INFO_VERDICT_MAX` with every part whole; `exit_info_begin` through `ICO_TEST_EXIT_INFO` in a folder under the build folder (the verdict, `exit-info.txt`, the seen file, the report's verdict and its `exit-info.txt` and trace entries, a second start with no new record, a start without the fake). CPU only.
-- `last_run_test.c` (ctest `last_run`): `logs/last-run.txt` (`port/platform/last_run.h`, issue 215): the slots' widths summing to the file's size with room for each value; a full set of values written and parsed back (every value; the pid, seconds, phase with stage and tick, background, trim level, resets, free memory with the lowest and the floor and the system's split after them (issue 215: the field's room for it), the process's memory, the crash's signal), a newline in a value, a value cut, another format's header, nothing; the file cut at every byte offset (the slots it holds whole read, the rest marked cut); a write stopped at every byte offset (each slot the new one's or the old one's whole, or marked torn, never a mix; more than half the offsets torn); the previous run's lines word for word (a field, a crash, a run that ended without a word, a cut and a torn field); the phase a step moves to, the stage a milestone names, the UTC text (1970, a leap day, 2026, 2099), the system's summary (word for word, cut to 128 bytes with the figures kept), the paths; the run's own file through its calls in a folder under the build folder (a step before the file, the start-up set and its own step, a self-test, the system's figures, three heartbeats with the lowest free memory and the system's split in the free memory field, the activity note between heartbeats, the game, the first picture, play with the stage and the heartbeat's tick, a step in play, the crash's end, the next start's 13 lines and its byte-for-byte copy, a run that ended without a word, a loss then the clean end, the watchdog's end, no file keeping the previous record); issue 215: the boot id, self-tests by name, `51 made of 684`, the record renamed and kept across a start ended between its steps; a stage change once the watchdog's thread serves (`last_run_serve`): the file untouched by the milestone byte for byte, written with the stage by the next serving poll, once, an end's own write carrying a stage change still waiting. CPU only.
+- `end_watch_test.c` (ctest `end_watch`, issue 243): the ends no other handler names (`port/platform/end_watch.h`). The words: each newly covered signal's name and meaning, the sender (another process with its pid and user, the kernel, the game's own process), `last-run.txt`'s end words, the runtime frames skipped when naming an `exit()`'s caller. Then children under the build folder, each with stderr on a log of its own and no core file: one prints Xlib's `X Error of failed request` text and calls `exit(1)` (the log holds the text, then the exit line with its calls; the end mark says exit(1)); one ends with an exit the game called its own (no line); one per newly covered signal, raised (its line, then the end by that same signal); a real SIGPIPE from a write to a closed pipe (the line says from inside the game's own process); SDL's hand-over of SIGINT and SIGTERM (`end_watch_sdl_before` puts the default back, `end_watch_sdl_after` takes back only those still at the default); an end already written (the end callback answers 0) before a signal and before an `exit()`: the line, then `last-run.txt keeps the end written before this one`, no end words; SIGALRM: its action still the default after the install, the process ended by it with no line (the watchdog's box relies on it). Linux and macOS; elsewhere the words only. CPU only, under a second.
+- `win_bridge_test.c` (ctest `win_bridge`, issue 243): ChromeOS's window service asked before SDL's video start and the game's own window bridge (`port/platform/win_bridge.h`), with no display and no sommelier. The bridge program's places under a made-up root (`win_bridge_program_find`: none, a file that may not be run, the shared folder's alone, the unit's before it, no room for the path). The decision over made-up facts (off ChromeOS and a driver asked by name change nothing; a Wayland socket that answers changes nothing; when it does not, an X server that answers gives X11 alone, else the game's own bridge when sommelier is installed; after the bridge's result the run ends when ChromeOS gave the bridge no answer or closed its connection, and otherwise, as without sommelier, only on a Wayland socket that takes a connection and stays silent); the log's line and the Terminal's lines word for word (no "Shut down Linux", no `systemctl`, no `sudo`, the buffers' ends); the socket names (`ico-pc-wl-<pid>` and its `.lock`); the Wayland probe against servers the test starts (one that answers, one that reads and stays silent, one that never takes the connection from its queue, one that closes at once, no socket, a file that is no socket, a socket file nobody listens on; the silent ones end at the limit; the X display's probe reads the same kinds, so a socket that only takes the connection is no X server); `win_bridge_start` with fake bridge programs, which are the test itself started under the name `fake-<kind>` through a symbolic link (works: the child stays and is named, the stop ends and collects it and removes its socket and lock files; holds, never accepts, closes, ends with status 3, never makes its socket, a program that is not there, no runtime folder: the result's kind, the child gone and collected, no file left; one that ignores SIGTERM is ended with SIGKILL); a process that starts a working bridge and ends by `_exit` without stopping it (the bridge ends by the kernel's parent-death signal; the sweep removes its two files); the sweep (files of a pid that is gone are removed, those of a live pid and other names stay). About 6 s (the three waits at their limits). It writes under the build folder. CPU only, Linux; the pure parts elsewhere.
+- `card_route_test.c` (ctest `card_route`, issue 243): the game's own way to the graphics chip on ChromeOS's Linux ([PLATFORM.md](PLATFORM.md#the-games-own-way-to-the-graphics-chip-on-chromeoss-linux)) over made-up facts and fake bridge programs, with no display and no sommelier. The plan (`card_route_plan`: nothing off ChromeOS; not tried, each with its reason, for no device, a render node that opens, no primary node that opens, a video driver asked for that is not Wayland, Vulkan chosen, no bridge program, a session that does not answer; Automatic gives OpenGL ES then OpenGL, a chosen one alone). The judgement (`card_route_judge`: a check that did not reach its end with its step, a renderer that is the processor's or not named, the virtual device on a processor host declined and accepted only under the test's fake, pictures not all presented, no fill time, slower than the processor path by the fill test with both times, as quick or quicker used, a fill time of 0 a time, a processor path without a time leaving the name to decide). The log's lines exactly, the game's own two forms among them (the route's check without a renderer's start, the usual path's as the fill test alone with no window, each with the test picture's two shares). The kept verdict (its text there and back with a part for each API, the count of starts that could not look, a text that is not one and an older format, another key checked again, an accepted one used, accepted and declined side by side, one start that never came up used once more and two in a row not with the other API still checked, declined for both, declined for one of two). The bridge process (`card_bridge.h`; the fakes are the test under other names): its arguments, core limit 0 and no `WAYLAND_SOCKET` of the caller's, the answer asked on its connection (answered; a program that does not know the option ending instead, with its status; one that never answers; an answer that is not a Wayland server's), an end by itself and by SIGSEGV when its client leaves, SIGTERM, SIGKILL for one that ignores it, a program that is not there, and the kernel ending it when the process that started it ends without collecting it. No step waits a fixed time for a helper to start.
+- `window_soft_test.c` (ctest `window_soft`, issue 243, Linux): the notice of a start whose pictures the processor draws, from a fake root's facts and a faked `[video] backend` through the route's decision (`card_route_host.c`) to the words shown, with a primary node of its own and a fake bridge program and check child that pass, fail or do not start as told, so no process is started. A renderer changed there goes through `window_switch.c` itself (its pump and page host, over `window_switch_fakes.c` and a small stand-in for SDL's header). Named cases: Vulkan by hand; OpenGL or OpenGL ES by hand and declined; no bridge program, session or primary node; a bridge program or a check process that does not start in one start and does in the next (no verdict made or changed, the box allows for the next start), each setting tried after it; a bridge program that never answers (asked in two starts, then not in this Linux, the waits counted by a clock of the test's own); each kind of a closed node (`no-group`, `not-live`, `denied`, groups not read) to the words; starts that end before the renderer is up; both APIs' verdicts side by side through an accepted route that is then dropped; an API applied while the game is on the chip; Automatic set again in the same run; a renderer put back by Revert, by the countdown and after one that did not start; a setting that is not what is up. Then every state (access, API at the start, API set now and whether applied, each API's kept verdict, what each does on the route, the bridge, the build's APIs, the APIs with a chip the usual way, and a kept file with starts that could not look or never came up), 7802 boxes, each held to what the next starts then do: words without a step only where no setting gets the chip, also once the bridge program serves again; a step only where taking it looks at something and the boxes after it end on the chip or on one without a step. The config's setter is never called.
+- `gles_library_test.c` (ctest `gles_library`): the OpenGL ES library's choice (`gles_library.h`) over made-up systems: SDL's own first and no hint, the next that loads in the list's order with the hint, nothing when none loads.
+- `card_route_live.c` (target `card_route_live`, built on request, never a ctest and never packaged): a hand-run stand-in for the game's window start on ChromeOS's Linux where the game cannot be started for lack of game data: the game's own route files called in the window start's order, with a window of SDL's and a clear colour for the renderer; the check's processes are the program again. `card_route_live <logs folder> [automatic|opengl|opengles|vulkan] [--switch] [--hold <seconds>]` prints the lines the game would log; `--switch` closes the window and opens one on the other API and back; `--hold` keeps drawing (for a picture of the screen, or to end it from outside). For a replica whose host side draws with the processor (the route is rightly declined there) the environment variable `ICO_FAKE_CARD_ROUTE_HOST=chip` makes the judgement accept such a host; it is a test's fake, read by the game too, part of the kept verdict's key and named in every line it changes, and it is not a setting: no player document names it.
+- `start_guard_test.c` (ctest `start_guard`, issue 243): starts that end before their first picture (`port/platform/start_guard.h`), fake `last-run.txt` facts only. Where a start ended (the combined window-and-renderer step counts nowhere; the display step with x11 by a running or unknown end; a clean end passes; a still-running run counts; the renderer's two steps with vulkan and opengl; a later phase passes); `start-ends.txt` written and read back, its junk lines left out; the counts (one driver twice, another driver starting at one, an end in the renderer clearing the display's, a passed start clearing both and keeping the marks); the display order (X11 first off ChromeOS and Wayland first on it; after one end the probes decide, both open keeps the order; two ends turn it whatever the probes said; on ChromeOS Wayland twice puts X11 first; the driver that worked stays first until it ends twice); the next Graphics API (none after one end, the next after two, the mark alone keeps it, OpenGL ES wraps to Vulkan, nothing with one API; the note's start: fresh on the start that sets the mark only, never on a later one, whose words say `two starts in a row before`); the version line (kept through a round trip with its spaces; a file without it or with another version forgets the passed-over API and its count and keeps the display's mark; the same version keeps it start after start; nothing done without a version); what is never counted (an end by SIGTERM, SIGINT, SIGHUP or SIGQUIT in end_watch's words, with SIGPIPE still counted; a previous run still running in the renderer's steps, the counts left as they were, while one still running in the display's step counts; a window the player closed, a clean end in every phase; a run ended inside the start-up set; a run the game ended itself at the window service's check, `WIN_BRIDGE_END_WORDS`); `/proc` stat's state and start time behind a name with spaces and a parenthesis; a log's last lines; the session's socket names from DISPLAY, WAYLAND_DISPLAY and DBUS_SESSION_BUS_ADDRESS (a path, an abstract name, a network one, a value not understood); the step named when the window system does not answer, word for word (on ChromeOS what is known of its window service for Linux apps, `win_bridge.h`'s `WIN_BRIDGE_KNOWN`, for a start that did not return and for one whose video drivers all failed with a display named; the general words elsewhere for a start that did not return, none for a remote login or off ChromeOS when the drivers only failed; no `sudo`, no "Shut down Linux", no `systemctl` line, no Terminal step) and the Terminal's two lines at the display's start limit. CPU only.
+- `last_run_test.c` (ctest `last_run`): `logs/last-run.txt` (`port/platform/last_run.h`, issue 215): the slots' widths summing to the file's size with room for each value; a full set of values written and parsed back (every value; the pid, seconds, phase with stage and tick, background, trim level, resets, free memory with the lowest and the floor and the system's split after them (issue 215: the field's room for it), the process's memory, the crash's signal), a newline in a value, a value cut, another format's header, nothing; the file cut at every byte offset (the slots it holds whole read, the rest marked cut); a write stopped at every byte offset (each slot the new one's or the old one's whole, or marked torn, never a mix; more than half the offsets torn); the previous run's lines word for word (a field, a crash, a run that ended without a word, a cut and a torn field); the phase a step moves to, the stage a milestone names, the UTC text (1970, a leap day, 2026, 2099), the system's summary (word for word, cut to 128 bytes with the figures kept), the paths; the run's own file through its calls in a folder under the build folder (a step before the file, the start-up set and its own step, a self-test, the system's figures, three heartbeats with the lowest free memory and the system's split in the free memory field, the activity note between heartbeats, the game, the first picture, play with the stage and the heartbeat's tick, a step in play, the crash's end, the next start's 13 lines and its byte-for-byte copy, a run that ended without a word, a loss then the clean end, the watchdog's end, no file keeping the previous record); issue 215: the boot id, self-tests by name, `51 made of 684`, the record renamed and kept across a start ended between its steps; a stage change once the watchdog's thread serves (`last_run_serve`): the file untouched by the milestone byte for byte, written with the stage by the next serving poll, once, an end's own write carrying a stage change still waiting; the first end stands (Linux and macOS, nine child processes with `end_watch.h`'s handlers installed as `diag_host.c` installs them and the real file, each at the step `starting the renderer on vulkan`): the watchdog's end and then SIGTERM, the box's SIGALRM (a 50 ms timer; the default action, no line) or a library's `exit(1)`: the file still says `the watchdog: ...` and `start_guard_classify` counts nothing; a GPU hang's end kept under SIGPIPE; a crash's end kept under SIGPIPE (and counted as the crash it was); a clean end kept under SIGPIPE (passed); a clean end written over by an `exit()` the game did not call; with no end before it, SIGPIPE's words (counted for Vulkan) and SIGTERM's (a requested end, not counted). CPU only.
 - `mem_breakdown_test.c` (ctest `mem_breakdown`): where the device's memory is (`port/platform/mem_breakdown.h`, `mem_watch.h`, issue 215): `/proc/meminfo`'s and `/proc/self/status`'s fields (`Cached:` not `SwapCached:`, a field missing, a read cut inside a line, a figure past its room), the `/sys` nodes' figures (zram's third field, a word, nothing); the memory in use split into its parts summing to it (the rest below zero where two overlap, a part not read in the rest), the whole picture, the batch lines' clause and last-run.txt's part word for word; the set's summary (18.4 MB lost a pipeline over 290, part by part, the most; no pipeline made; a part read at one end; an end not read); the batch lines' rule for the 684-pipeline set (every 43 pipelines and 334 MB; 15 clauses in batches of 4 and 14 in batches of 8 without a fall; a fall of 335 MB taken and 334 not; the lowest shown as the measure; the bound under a steady fall (15 by a fall) and an uneven one (13 by count, 14 by a fall)); last-run.txt's free memory field with the split through its text and parse; on Linux and Android a fake `/proc` and `/sys` tree under the build folder (every source, a node that is a folder (`EISDIR`), nodes not present, a `/proc`-only read taking the last `/sys` figures, no `/proc/meminfo`) and the set's lines through it word for word (the sources once, the start's picture and rule, a clause by count and one by a fall, the end and the summary, the system's signal, the 10 s clause, a set stopped early). Takes the build folder.
 - `set_size_test.c` (ctest `set_size`): the start-up set sized by the device's own memory fall (`port/platform/set_size.h`, issue 215): the median (none, one, odd, even: the lower middle, a noisy set); the decision's table (the issue 215 handheld's 2D stop, 418 x 15 = 6270 MB against 4942; its VU stop with 2D stopped earlier, 218 x 24 = 5232 against 4366; the issue 123 tablet's VU stop with 2D's no fall kept, 218 x 14 = 3052 against 1512; no fall under the floor never stops; too few batches decide nothing; a fit kept; two families that fit alone and not together, the next one kept first; no floor and no figure off); a whole start of the handheld (7249 MB, floor 1915 MB, batches of 8: 2D stopped at pipeline 25, VU at 358) and of the tablet (3751 MB, floor 1947 MB, free memory rising in the 2D head: 2D no fall, VU stopped at 365, the sprite planes going on), every line, the renderer's words and the phase words word for word; a desktop without a floor (off, no line) and a phone with a floor and no fall (never stopped, one first VU batch outvoted); a noisy batch outvoted by the median; two batches deciding nothing; a batch of both families not counted and an ask whose memory was not read carried to the next; the start lines (on, off), the first picture's line, and every text at its widest within its buffer (the start line 692 bytes); the start line of a phone whose record and chunk were made before the set (0 MB to make, 128 and 32 MB named as made). CPU only.
 - `dump_zip_test.c`: F12's zip (with the tick before as its second `.rddump`, and the blended present's frame moved in third by `ico_zip_move_file`, the loose file gone), the aspect sweep's zip, the device-loss zip (the lost frame first, the second `.rddump` the frame before, its entries stored with the stored flag and deflated without it, F12's deflated, the pruning to the newest three, and `ico_loss_dump_prune_except` never deleting the zip just written when a clock that went back sorts it first) and the slow-scene zip (its name, the frame then the log, the pruning to the newest three with the loss zips left alone), written and read back with miniz; the bisect's start-up message (`ico_dump_zip_extract_why`: a file that cannot be opened with its errno, an empty or cut-short zip and another file's bytes as not a zip, a zip with no frame listing what it holds, a frame number the zip does not have, a damaged lost frame's entry named as such and never passed over for the frame before, an empty message on success); the upscaler's pictures (`upscale_pictures.c`, issue 203): the stem of `<stem>-present.png`, the four found beside it added to the bug-report zip with their bytes in the order composite, scene, velocity, depth, a cap the second would pass leaving the composite alone in and the scene's refusal named, none beside the picture adding nothing, F12's (no zip) naming the four, the wait for a capture the present after the request did not dispatch (`ico_upscale_pictures_after` with a pending outcome: the present in the zip first, nothing added while it stays pending, the four after it when written; another outcome adds at once; expired with none on disk adds nothing), and in a folder named "José" the four found (sized through `ico_path_kind`)
@@ -885,7 +944,7 @@ without the probe: row 1 as before), a relaunch counting nothing in the row but 
   (Android refuses a record without either value, Linux arm64 without the thread pointer, macOS
   and iOS without the guard, the rest need none); `ico_state_proc_read` on the host
   (`state_guard`).
-- `state_port_test.c`: save states across versions ([PLATFORM.md](PLATFORM.md#across-versions)),
+- `state_port_test.c`: save states across versions ([SAVE_STATE_VERSIONS.md](SAVE_STATE_VERSIONS.md#across-versions)),
   with two synthetic builds of one program (each an image in memory with its own code, texts, data,
   game data ranges and blocks at other places, and its own nm table); nothing of the game starts.
   The x86-64 length decoder's fields on hand-checked encodings (a call, RIP-relative loads, absolute
@@ -926,7 +985,7 @@ without the probe: row 1 as before), a relaunch counting nothing in the row but 
   passed over by the other-build check, refused without the retired-key function, a listed key
   that differs still named (`state_port`).
 - `state_name_test.c`: every address a save state holds named across versions
-  ([PLATFORM.md](PLATFORM.md#across-versions)), with two synthetic builds whose images hold
+  ([SAVE_STATE_VERSIONS.md](SAVE_STATE_VERSIONS.md#across-versions)), with two synthetic builds whose images hold
   headers, read-only data (a sized constant, literals, an anonymous constant table), code, port
   data and the game's two ranges at other places, each with its own nm table; nothing of the game
   starts. Laid out as Android's library (one read and execute range from the headers through the
@@ -984,13 +1043,22 @@ without the probe: row 1 as before), a relaunch counting nothing in the row but 
   table's (`another build's`) or whose layout is another (`another version's`) is refused, and so
   is a table whose f_e hash differs from B's (`the function f_e changed`) (`test_legacy`). A
   version 2 record of another layout with unnamed words is refused for the layout first
-  (`test_format`) (`state_name`).
+  (`test_format`). The package's check of a release's states (`state_legacy_judge.c`, the probe's
+  legacy mode) on a synthetic format 3 table read through an asset reader: its symbol file in two
+  parts loads and the changed first of two `g_sel` is told apart, both changed is refused, a table
+  listing no symbol file or lacking its second part cannot be read (status 1), an earlier release's
+  table with its namesakes file in place of the symbol file tells the changed `g_sel` apart (and
+  refuses both changed) and judges a function its `taken.z` names that the file does not hold as
+  held once, and a held window inside a compiler-private object is found by its object, then
+  refused once its bytes change (`test_legacy_judge`) (`state_name`).
 - `state_legacy_test.c`: the committed legacy tables (`port/state_legacy`, the source tree's
   folder as its argument) read by the game's loader (`state_legacy.c`). Each table the index
   names is found by its platform and commit and loads. Its manifest's commit, code hash count and
   text run count match, its hashes are under the current rules and in address order, its runs lie
   inside its `.rodata` and end in a zero byte, a run found by its start gives its literal-start
-  mark, the marked runs number the manifest's `lstarts`, its symbol file places at an Android image, and
+  mark, the marked runs number the manifest's `lstarts`, its symbol file (a format 3 table's as
+  `ico_legacy_load` reads it, both parts, or an earlier release's namesakes file, which holds
+  functions of a repeated name) places at an Android image, and
   every function the table cuts has its hashes. No table is found for another platform or for the
   reporter's commit of another layout. The reader acts as an APK (no asset name ends in `.gz`),
   so every table must load by the names an APK keeps. A missing index gives -1, a missing hashes
@@ -1001,8 +1069,8 @@ without the probe: row 1 as before), a relaunch counting nothing in the row but 
 - `tools/state_legacy_table.py check`: each legacy table's files against its manifest (sizes,
   SHA-256, the text runs inside `.rodata` and in order, the text index's format `text_index 2`
   and its literal-start count `lstarts`, the symbol file's `ico_diag_init`, the code
-  hashes' count, rules and address order), and the index naming each table once
-  (`state_legacy_tables`). `tools/code_hash_a64.py --selftest`: the Python XXH3-64 against
+  hashes' count, rules and address order, `locals.z`'s objects in address order and apart),
+  and the index naming each table once (`state_legacy_tables`). `tools/code_hash_a64.py --selftest`: the Python XXH3-64 against
   xxHash's sanity vectors and the rules-2 masking against hand-made functions
   (`code_hash_a64_selftest`). `tools/test/android_syms_layout_test.py`: the Android packaging gate
   on the game data layout hash (`tools/android_syms_lines.py layout` against
@@ -1094,15 +1162,24 @@ without the probe: row 1 as before), a relaunch counting nothing in the row but 
   and an image that the largest slide carries over a 4 GB boundary fail, a 32-bit header and load
   commands past the file's end are refused (`macho_image_check`).
 - `settings_states_test.c`: the Save states page, the pause menu's rows (Photo mode, Save
-  states and Achievements at pitch 16, End Game 16 lines lower with all three, two rows at 16,
+  states and Achievements at pitch 16, End Game 16 lines lower with all three and at least 22
+  under Back (End Game 60 under Options in the data, as on the North American disc: 136 with
+  three rows, 120 with two, kept on a second install), two rows at 16,
   one at 20, the places as offsets from the data's own, the rows lettered as Options; Square doing nothing there) and the
   Continue screen's Square prompt ([UI.md](UI.md#save-states)), the pictures' box at their own
   shape, and the Save states page shortcut (the page from play and from the pause menu, back to the
   game, a late press, each ignore, on Android as elsewhere), on a Permadeath journey (the pause row greyed and still shown, the page's line
   "cannot be made", the Continue screen's prompt hidden with its line and Square opening nothing,
   all back with Normal), after a load the hold type, language and Debug menu set back to this
-  run's, on each disc's layout (`settings_states`, `_jpn`, `_kor`, `_cn`, `_ntsc`, `_aug6`,
-  `_jun26`).
+  run's, and the status line's every text in every language (the note, the title's hint, the
+  second press, a slot's own line, a Permadeath journey's: the whole text on at most two lines in
+  the note row, its last line three field lines or more above the screen's last, six or more
+  under the last card's date; `testStatusFits`), every page's note on at most two lines with the
+  disc's lettering in force (`testPageNotesFit`), the notes a page writes at run time too
+  (`testLiveNotesFit`: the New Game screen's, the Achievements list's, the backup rows', the
+  graphics countdown, the texture export, the graphics driver and the touch editor), on each
+  disc's layout (`settings_states`, `_jpn`,
+  `_kor`, `_cn`, `_ntsc`, `_aug6`, `_jun26`).
 - `fiber_test.c`: [fibers](ARCHITECTURE.md#terms) switched round-robin with their stacks checked,
   deep stacks, the FP state inside a fiber (`fiber`, `fiber_guard`).
 - `ico_thread_test.c`: a thread runs and joins, a mutex and condition hand a value across, the clock does not run backwards (`ico_thread`).
@@ -1221,7 +1298,13 @@ without the probe: row 1 as before), a relaunch counting nothing in the row but 
 - `memory_test.c`: the game's allocator over the arena, [partitions](ARCHITECTURE.md#terms) at the
   EE's offsets (`memory`).
 - `movie_pad_test.c`: the pad as a movie's skip check sees it from inside the player's loop
-  (`movie_pad`).
+  (`movie_pad`); then the debug camera tools' second controller through the game's own pad code
+  (`pad2Scenario`: `keyInput.c` and `pad.c`'s walk on the scheduler, Main claiming each tick as
+  Free Camera and the Camera Editor do): one gamepad's right stick reaches `pad[1].ana[0]` and its
+  left stick `pad[1].ana[2]` past the camera's dead zone, D-pad Down and Up and Triangle each make
+  one `pad[1]` edge (the editor's cursor and its leave), and the Android remote's pad scripts
+  (a stick, Triangle, Down after a clear, a Triangle one tick after its script was loaded) the
+  same; `pad[0]` reads none of it.
 - `pad_mirror_test.c`: the game's `iosPadGetStick` d-pad to stick vector on both disc copies, Mirror
   mode off and on: the synthesised x flips, y and a deflected stick do not (`pad_mirror`).
 - `pump_watch_test.c`: the event pump's history for its slow-pump lines: the window messages' names
@@ -1520,7 +1603,7 @@ without the probe: row 1 as before), a relaunch counting nothing in the row but 
   window's note for Vulkan and for another backend, a name outside the four ignored, the order, a
   cut at the buffer's end; the box word for word on a computer and on a phone, with the notes and
   without (no version claimed on a computer; Vulkan 1.1 or 1.0 with its maintenance1 extension on
-  a phone), the report file's sentence after it (CPU only).
+  a phone), the report file's sentence after it; the no-display box with a step in place of "found no desktop" (CPU only).
 - `start_screen_test.c` (ctest `start_screen`): the start-up screen's state and layout
   (`port/platform/start_screen.h`) on the CPU: the segments by their weights (the fraction never
   backwards, 1 only after the last segment, a skipped pipeline set, OpenGL's shaders, Android's
@@ -1541,14 +1624,34 @@ without the probe: row 1 as before), a relaunch counting nothing in the row but 
 - `start_music_host_test.c` (window build; ctest `start_music_host` and `start_music_host_slow`,
   registered in `port/audio`): the start-up screen's music in the program (`start_music_host.c`)
   over SDL's events and threads with no window, audio device or disc (a fake output that plays
-  queued frames by the test's clock, a synthetic stream in memory): nothing before the disc is
+  queued frames by the test's clock, a synthetic stream in memory, a finish sound bank made in
+  memory): nothing before the disc is
   known, the delay and the fade in; a click, a touch, a gamepad button and the M key taken and
   every other event left in SDL's queue; the setting written at once; a toggle applied with the
   main thread blocked; the mount made once and dropped at the release, both on the main thread;
   the release while it plays (back without waiting, the 5 ms cut, the worker joined at the hidden
   event); the game-next fade; no worker when the game's start comes before the first draw or
   before the disc is named; a failing open and a read failing mid-stream (one stop line, no
-  retry); the window closing while it plays; a device open that blocks or never returns. Time is
+  retry); the window closing while it plays; a device open that blocks or never returns;
+  a change's screen with no change session ("Changing the display": nothing opened, the game's
+  output neither paused nor resumed); a change of graphics after the start's release (the game's
+  output paused before the session's stream opens and resumed after it closed, in the fake's log;
+  no symbol and the M key left alone; the open 1 s after the change screen's first draw; SDL's
+  audio neither brought up nor down; the fade out at the pipeline set's end; a switch back's second
+  screen going on; a change shorter than the delay and one with the setting Off opening nothing);
+  the finish sound (`test_gong`, `test_gong_change`: in the puts within a chunk of the bar's
+  finish, above the music's level and under the mix's bound; the game's sound start and the first
+  frame cutting nothing with the stream still open; played to its last frame, then the stream
+  closed and the worker ended, joined at a later call; alone on a stream opened for it when the
+  bar finishes before the delay; none with the setting Off, after a mute or on a disc without it;
+  cut by the window's close; at a change's end the game's output resumed while it still plays);
+  the volume (`test_volume`: the track's own samples at Master and Music 100 %, three tenths of
+  them at 60 % and 50 % with the level in the start line; no volume control: the arrow keys, a
+  click, a held move and a touch left of the symbol's hit rectangle left in SDL's queue, the
+  D-pad's Left and Right toggling the music as any button, the volumes never written; the finish
+  sound with the music under a Master volume of 50 %; a change of graphics under the Master and
+  Music volumes the config has by then, the Right key left alone).
+  Time is
   the test's: `StartMusicWiring.ticks_ns` is a clock that stands still until the test moves it,
   `StartMusicWiring.wait` tells the test when the worker has looked at its state and waits again,
   and the test moves the clock only then and reads results only after a whole look at that time.
@@ -2056,332 +2159,5 @@ The graphics layer's test programs have a page of their own:
 
 ## port/ui/test
 
-- `credits_headless.py`: Extras > Credits in the headless game (`credits_headless`).
-- `font_coverage_test.c`: every character of the eight languages and the community translations
-  (their tables and subtitles) has a glyph in Arimo, in Noto
-  Sans JP's subset, in Noto Sans KR's or in Noto Sans TC's, a Japanese character the second font's
-  own, a Hangul one the third's and a Chinese-only ideograph the fourth's, the Chinese face first
-  or last by the language (`font_coverage`); `font_corpus/` holds the per-language text, `ja.txt`,
-  `ko.txt` and `zh.txt` the Japanese, Korean and Chinese menus' text that no table holds.
-- `font_edge_test.c`: the port's plain text at the output's resolution on a device (`font_edge`).
-- `gallery_sweep.py`: every stream and a sample of every bank in one headless run
-  (`gallery_sweep`).
-- `gallery_test.c`: the music gallery's list from the base ELF's tables (`gallery`); with
-  `--region jpn` or `--region kor` (`--jpn` is `--region jpn`), the European and that disc's 105
-  `adpcmFile` paths compared row for row, then the list from that disc's tables and image
-  (`gallery_jpn`, `gallery_kor`).
-- `menu_region_test.c` (`text|look|rows <slug>`): the Japanese, Korean and Asian discs' menus: the region's
-  layouts, rows and glyph rows against that disc's ELF tables, then the disc's own menu text table
-  as `rows` does (`menu_text_jpn`, `menu_text_kor`, `menu_text_cn`); `rows` on the USA disc and the
-  2001 discs, their own tables (`port/ui/menu_text_discs.c`) against the ELF's rows, drawn only
-  with a translation in force (`menu_text_ntsc`, `menu_text_aug6`, `menu_text_jun26`), and each
-  table row's place on the screen (`px`, `py`) against the ELF's row; with the
-  disc's image, the glyph rectangles'
-  ink, the sheets' light ink held to `kSheetInk[UI_SHEET_JA]`, `kSheetInk[UI_SHEET_KO]` or
-  `kSheetInk[UI_SHEET_ZH]`, and the port's words' boxes against the disc's rows (`menu_look_jpn`,
-  `menu_look_kor`, `menu_look_cn`; the Korean ink 252.8 fill, 41.8 rim, measured on the disc; the
-  Asian disc's expectation is the Japanese numbers until `menu_look_cn` has been run on it).
-- `menu_look_test.c`: the menus' Arimo text against the game's menu sheets from the disc
-  (`menu_look`): the sheets' survey held to its record, the port's outline pinned (the European
-  rows' rim grey 100, the falloff tables as `sheetref_default_look` reads them, eight levels, the
-  solid threshold), each item's strip against its sheet rectangle within limits that pin the
-  port's look; `menu_sheets.c`/`.h` decode the sheets. Three development modes run from the
-  environment on the same binary instead of the checks (exit 0 unless a row does not resolve):
-  `ICO_MENU_LOOK_REF46=1` measures the title's publisher plate (texProperty row 46, "Sony Computer
-  Entertainment Europe Presents", and row 48, the copyright line) on each language's sheet once:
-  the grey/alpha histogram, then per distance from the letters (0 the ink, 1..8 texels across in
-  the row and down in the column) the mean alpha, the alpha-weighted darkness, the count, the
-  variance, the alpha histogram and the agreement with the 4x4 and 8x8 Bayer orders at their best
-  phase (the 8x8 told from the 4x4 by its fine pairs), the outline's alpha steps and grey, and the
-  falloff normalised to the ink (`WX'`, `WY'`); `ICO_MENU_LOOK_INK=<grey>` lowers the ink rule
-  (200), `ICO_MENU_LOOK_BG=g1,g2` adds backdrop greys to the pictures
-  (`menu_look/ref46/<row>-<lang>.png`, x1 and x4 on black, the greys and 128).
-  `ICO_MENU_LOOK_OUTLINE=1` draws the menus' words (Continue, New Game, Options, the save prompt,
-  the card warning, one French row, the port's "Mirror mode", "Picture" and a note) in candidate
-  looks through `sheet_ref.h`'s `SheetLook` (C1..C3 and C6 fixed tables, C4 the plate's measured
-  profile, C5 the shader's constants) with the full and the faint rim, rim black and the
-  language's grey, beside the plate's crop: `menu_look/outline/<candidate>.png`, `contact.png`
-  and the legend `contact.txt`. `ICO_MENU_LOOK_COVERAGE=1` writes the outline design page's
-  material: each of those words' strip coverage (before the rim, the dither's phase kept) and the
-  English rows 46 and 48 as grey and alpha, binary PGM files under `menu_look/coverage/` with
-  `index.txt` (each word's strip size and trim box, each row's sheet and corner).
-- `menu_text_test.c`: the game's menu words and the port's rows drawn in the sheets' look;
-  `testDiscTables`: the six other discs' tables (`menu_text_discs.c`) without a disc,
-  each row inside the disc's rows, once, its rectangle and strip sane, `k` between 0.45 and 1, every
-  European item reached or on the disc's absent list, and with the disc selected no row drawn
-  without a translation, with one each row its item in the English lettering moved by `dx`, `dy`
-  and set `k` times its size (a row that is a sprite of its own: in the European rectangle joined
-  with the sprite's and cut to the row's room `x0` to `x1`, at the European size, from the edge
-  `al` names, `ui_menu_text_spills`); `testRooms`: on the six discs in the three translations,
-  from the tables and the committed marks (`menu_text_marks.h`, written by
-  `tools/menu_text_rows.py marks`), every row's strip and its words' ink clear of each picture
-  beside the row by the mark's clearance (a button picture, an arrow, the save preview's stg
-  label), the strip's rows clear of each picture above and below it in its columns (the panel's
-  slot tab and rule around the place name), inside the panel around it by the European margin,
-  and no two lettered rows of one layout over each other, side by side or one above the other (the place name over stg, the saved screen's two choices, the overwrite
-  question's margin, the button picture's gap); `testTranslationsFit`: every
-  community translation's words in every row of the six tables and in the European table's five
-  lettering columns, rasterised (`ui__menu_strip_raster`, `ui__menu_strip_em`,
-  `ui__menu_strip_cut`): no stroke past any edge of the strip the row draws (left, right, top or
-  bottom, the row's `dy` included) and no size under the readable floor on any disc (60 % of the
-  item's em and of the European item's, `UI_MENU_FIT_FLOOR`; letters no narrower than
-  `UI_MENU_FIT_NARROW` and two lines only in another disc's room, `ui__menu_strip_wx`,
-  `ui__menu_strip_lines`; each word set in two lines or narrower is printed) (so Активировать is never cut nor Деактивировать tiny on the Vibration screen, nor
-  Стандартные cut on the Japanese disc, nor the load header's descenders on the Japanese and Asian
-  discs); a word that is the sheet's own (the digits)
-  is lettered as the disc letters it and not measured; the
-  Models viewer's counter drawn for 600 frames at 3x and 1x (`testCounterStream`: shelves
-  reclaimed, no plain-font word, no second page, the steady rows in place; at 3x the counter's
-  coverage and rim in rd's copy of the texture equal the page's over the strip and the sheet texel
-  round it on every frame, and a frame that empties shelves uploads under a quarter of the
-  texture); `testStaleRowReturns`: four upper rows at another size leave for 100 frames, their
-  shelf is emptied meanwhile (the first row's old cell then holds other texels) and they come
-  back with the same letters, no word in the plain font (`menu_text`); `testPauseRowsLook`: the
-  PAL pause menu (Options, Back, End Game and three port rows lettered as Options) through the real
-  `layout_texture.c` with the cursor on a port row and on Options, in English and French: every
-  row's strip on the game's page set (faint in English, full in French), the rows off the cursor
-  one colour, the row under it the same colour whether the game's or the port's.
-- `settings_desktop_test.c`: Options > Extras > Add to the applications menu over a fake handler
-  (`settings_desktop`, and on the other discs `_jpn`, `_kor`, `_cn`: the row and the disc's confirm
-  button): hidden without a handler and on the pause menu, shown on the title right after Add to
-  Steam with its words, Down from Add to Steam lands on it, Cross runs the handler once and its
-  answer is the popup (done, failed, an unknown answer as failed), the page kept, the strings
-  translated in every built-in language.
-- `settings_kb2_test.c`: Controls > Keyboard for player 2 and Yorda's keys on Remap controls, the
-  Shortcuts heading one item lower with the Player row and none in Yorda's view (`testShortcutRows`)
-  (`settings_kb2`, `_jpn`, `_kor`, `_cn`; [UI.md](UI.md#remap-controls)).
-- `settings_invert_test.c`: Controls > Invert camera left/right and up/down (no Invert mouse
-  up/down row; an old `mouse_invert_y = true` shown as up/down On), the menus with the right stick
-  held, and photo mode taking the stick as pushed (`settings_invert`, `_jpn`, `_kor`, `_cn`;
-  [UI.md](UI.md#pages)).
-- `settings_light_test.c`: Controls > Light bar: shown only while the `ICO_PAD_FAKE` pads include
-  one with an RGB light (hidden with no query, no pad, a pad without a light, a Steam virtual pad
-  reporting PS5), title and pause, phone and computer; after Vibration, On by default, its note,
-  Right to Off saving `[input] light_bar = false` alone, read back; the fullest Controls page
-  (`ICO_PAD_FAKE=ps5+light+axis`: Light bar and Trigger stages both shown, in that order around
-  Button pictures) of twenty-two rows fits (`settings_light`, `_jpn`, `_kor`, `_cn`; [UI.md](UI.md#pages),
-  [INPUT.md](INPUT.md#the-light-bar)).
-- `settings_backup_test.c`: Options > Extras > Back up your data and Restore from a backup over
-  a fake `UiBackupHost` (`settings_backup`, and on the other discs `_jpn`, `_kor`, `_cn`: the rows
-  and the disc's confirm button): the rows hidden without a host and on the pause menu, shown on
-  the title after Export textures with their words and notes, Down and Up between them, the page
-  fitting; Back up: Cross asks once, the dialog's note, the progress, the host's pump on every
-  `ui_settings_vsync`, the done popup once with the files and the name, the failed popup's
-  reason, nothing for a closed dialog or a begin the host refused; Restore: the first press asks
-  nothing of the host and shows what is replaced, the label asks again, the press runs out after
-  8 s and when the cursor moves off, the second opens the dialog; the backup read: its popup
-  (version, date, discs, another disc) once, the label and the note, the press that restores it,
-  the progress, the done popup for a restart and for a close, nothing asked while the run ends,
-  the backup dropped when the cursor moves off and after a minute, a refused one's reason; the
-  strings translated and the row names fitting in every language.
-- `settings_test.c`, `settings_extra_test.c`, `settings_extras_test.c`: the Settings menu over
-  fake tables, CPU only (`settings`, `settings_extra`, `settings_extras`); `settings_extras_test.c`'s
-  `testUnused` (Extras > Unused content over a fake `UiUnusedHost`: the link hidden without a host
-  and, with one line, with no row; the rows per `available`; Cross calling `open` once and
-  leaving on its layout; the reopen; nothing from the pause menu) and `settings_discs_test.c`'s
-  `checkUnusedRows` (each disc's four rows and the link through the real CPU side over a fake
-  DATA.DF engine); `settings_test.c`'s
-  `testShowFps` steps Display > Frame rate counter (Off by default, Right then Left both switch it, the preset kept, `[video] show_fps` saved as `true`, a file's `true` read; the Display row list is nine rows with the new row after Frame rate, and the pause menu's Display page is eight with Video mode hidden, both in the Options window's slots ([UI.md](UI.md#the-window))); `ui_fps.c` itself is in the window build only and has no test (the number is `fps_counter_test`'s; a hand check: the corner, legible, off by default; on a phone with the touch controls on the top edge between the D-pad and Select);
-  `testEffects` steps Motion blur round Off, Original (the default) and Smooth, each step saved as
-  `effect_motion_blur` and `effect_motion_blur_mode` with the getters at once, the note under the
-  row and the page fitting from both menus; `settings_test.c` also
-  `testDownsample` (the Downsampling row right after Anti-aliasing on Picture and not on Display, Off by default, its note, Right and Left, the preset kept, `[video] downsample` saved and read), `testUpscale` (the Upscaling row right after Downsampling with Sharpness under it, hidden while Upscaling is Off, Off by default, its note, Right and Left, Sharpness 80 stepping by 10 and held at 0 and 100, the preset kept, `[video] upscaling` and `upscaling_sharpness` saved and read), the texture and model pack rows and the CRT rows on Picture, the dump rows and the Debug menu through the Developer page (five rows with Developer mode on, four on the June 2001 demo, two without), and `settings_photo_test.c` writing `settings_picture.png` and `settings_developer.png` beside the other pages; `settings_test.c`'s `testNotesFit` (every page's note in all eight languages wraps to at most two lines and is kept whole by the note row's 256-byte buffer); `settings_extra_test.c`'s `testGraphicsApi` (Options > Graphics: the link hidden with no renderer names and with one, shown after Effects with four; the Graphics API row's value text and the `video.backend` key through Right round Vulkan, OpenGL, Direct3D 12, Direct3D 11 and Automatic, Left wrapping, the key saved after leaving the page, an unlinked value shown as written and stepped from Automatic; with `opengles` listed last the row shows `OpenGL ES` and writes `opengles`, and `GLES` in the file shows as `OpenGL ES` and steps from its place) and `testGraphicsApply` (Graphics > Apply over a fake `UiGraphicsHost` running `vulkan`: Apply hidden without a host, for Automatic and Vulkan, with one renderer, shown for OpenGL with its note; Cross asks for `opengl` once; the countdown's Keep and Revert alone with the cursor on Revert and the note counting 10 then 9 s; 600 `ui_settings_vsync` calls at 60 Hz ask for `vulkan` with the timeout reason and put the value back to Automatic; Keep calls `kept()` and saves `[video] backend = "opengl"`; Revert and Triangle ask for the backend that ran and put the value back; a failed answer's popup names both renderers and puts the value the page found back (no Apply then); a refused one shows nothing and keeps the choice; a pending one is polled every frame with Cross ignored until it answers; `ui_settings_save_on_quit` during the countdown writes the value the page found, the countdown going on, and Keep then saves the choice; Automatic with the host's `automatic()` naming OpenGL offers no Apply while OpenGL runs and offers it on Vulkan; the strings translated in every language) and `settings_test.c`'s `testBuild` (the Main page's sixteen rows, the Display page's nine, the Picture page's eleven, the Effects page's nine (Back included), the Developer page's five, the Gameplay page's eleven (the Chains, Cutscenes and pause menu Difficulty links before Back), the Chains page's four, the Cutscenes page's four, Customize's six (its three links, Mirror mode, New Game+, Back) and its Shadows page's eight, Combat page's seven and Rules page's seven (each with Back), the Extras page's eleven with the Unused content link fifth, the Unused content page's five and the Graphics page's six: Graphics API, Graphics card, Apply, Keep, Revert, Back); `settings_adapter_test.c` (`settings_adapter`, and on the other discs `_jpn`, `_kor`, `_cn`: the row alone): Options > Graphics > Graphics card over a fake `UiGraphicsHost` with a fake `runningAdapter()`: the row and, with one renderer, the link hidden with no card names and with one, both shown with two and the Graphics API row hidden, the note, the page fitting; Right round the two cards and Automatic writing `video.adapter` (`""` for Automatic), Left wrapping, the key saved; a saved name the list lacks shown as written and stepped from Automatic; Apply hidden for the card running and for Automatic on Automatic's card, shown for the other card; Cross asks for `vulkan` on that card; the countdown hides the row; 600 vsyncs ask for the card before with the timeout reason; Keep saves `[video] adapter`; Automatic on the other card asks for `""`, Revert for the card before; a failed answer's popup names both cards and puts the value found back; the strings translated in every language; `testKeepWait` (a fake `switchSeconds()`: after a switch of 200.4 s the note asks for a button and 1000 vsyncs switch nothing back, Down starts the 10 s, which then run out after exactly 600 vsyncs with the timeout reason; a switch of exactly `UI_GFX_KEEP_LONG_SWITCH_SECONDS` counts at once; the waiting note translated in the eight languages); `testKeepWaitTap` (the same wait started by a tap on the touch screen, `ico_pointer_touch_down`, and not by one before the switch; 600 vsyncs after the tap go back); `testAndroidRow` (Android's two renderers, `vulkan` and `opengles`: the Graphics API row goes Automatic, Vulkan, OpenGL ES, Automatic on Vulkan offers no Apply, OpenGL ES does; the rc remote's `ui_settings_graphics_remote`: a name the build lacks and the renderer running refused with the setting untouched, Revert with nothing on trial refused, `GLES` applied as `opengles` with Apply's reason and on trial, Keep writing `video.backend`); the Main page's row lists in the settings tests read sixteen rows (seventeen with the rc build's Share a bug report); `settings_extra_test.c`'s Graphics driver case (`testGpuDriver`, a fake host) checks the eight answers' popups (picker not opened, no picker app, file unreadable and the wrong memory page size, whose popup holds the host's own sentence, among them), the note's last-seen line for each driver (the phone's own, the first, one never started: the line first, the Adreno note after it, a failed driver's note kept, the note alone again without a line from the host) and the Add from the drivers folder row: hidden at 0 zips, shown at 2, Left and Right going round the names, Cross calling `installFileBegin` once for the shown zip with a second Cross ignored while it runs, the poll's popup; presses Right in photo mode through Deja vu and checks the popup's words (`ui__photo_film_word`)
-  and holds the fixed row lists of Controls (14 rows) and Touch screen (9 rows);
-  `settings_extra_test.c` opens the Touch screen page (`testTouchPage`: the link only with a touch screen, the three overlay rows' values and save, both pages fitting from both entries) and the Edit layout page over a fake editor host and a real editor (`testTouchEditorPage`: open, Back to the Edit layout row with the edits kept, locked while Touch controls is Off or without a host, Snap to grid and Grid size saved as `touch.snap` and `touch.grid`, Reset layout and Reset all layouts), and steps Controls > Hold type from the title and the pause menu (the disc's own first, then A, then B), checks the saved
-  `gameplay.hold_type` and `hold_type_chosen` and that `ui_settings_install` sets `optionControlType` from it, a bare `"hold"` (the old first-run text) as the disc's own (`testHoldType`),
-  checks Effects has no Water reflections row or note and keeps a file's
-  `effect_water_sharp = true` or `false` line through a save as written (`testWaterRetired`),
-  and Main's Disc row
-  (`testDiscRow`: shown with more than one disc's game data only, its values and `[game] disc`, the page
-  with all fourteen rows), and Main's Save a picture for a bug report (`testReportPicture`: shown with
-  a host handler only, with developer mode off and on, directly above the Developer link, Cross calls the handler once and
-  shows its popup, the page with all fifteen rows, the label fitting and translated in every
-  language), and Share a bug report (`testShareReport`; in the default build `rc_tools_off`: on a
-  phone with a share handler and every other row shown, Main has its fifteen shown rows (sixteen built), none of them the
-  row and no English string its text; with `ICO_RC_TOOLS` the row below Save a picture, its note,
-  Cross calling the handler once, hidden on a desktop and without a handler, sixteen shown rows (seventeen built) from
-  26, the strings fitting and translated). Each also runs with `jpn`
-  as the Japanese or Korean disc over the fixture's tables at that disc's numbers (`settings_jpn`,
-  `settings_extra_jpn`, `settings_extras_jpn`; `kor` the same, `settings_kor`, `settings_extra_kor`,
-  `settings_extras_kor`, with the numbers from the Korean region row): the rows it has not, Menu language, Circle
-  confirming, Cross and Triangle going back, the title's rows, the notes' serial, the mouse,
-  the prompts and the boot's hand-over to the title with Skip the opening
-  (`testSkipOpeningTitle`).
-- `settings_pads_test.c` (`settings_pads`, the European disc only, in the `settings_toml` lock): Options > Controls > Button
-  pictures (`port/ui/settings_pads.c`), moved out of `settings_test.c` to keep that file under the
-  256 KiB cap: Auto's set from the last pad kind, the sets chosen by hand (Wii Classic Controller
-  and Pro, Nintendo 64, Xbox One / Series, Dreamcast, PlayStation) and their Select pictures, the
-  values' widths (and, in every language, the six Auto values and the translations' longest
-  values at the stepped value's fit floor `LT_EXT_STEP_FIT_MIN`, inside the 176 between the
-  arrows), the row's fifteen values from the title and the pause menu with the key saved,
-  an incomplete set skipped, an unknown word read as Auto ([UI.md](UI.md#button-pictures)).
-- `settings_step_test.c` (`settings_step`, `_jpn`, `_kor`, `_cn`): Options > Picture stepping (issue 202),
-  CPU only over the shared fixture (`hold` presses a button and holds it): holding Left or Right on
-  Gamma (the press alone for 15 ticks, the first repeat at the 16th, one every 3 ticks after,
-  release and hold again, the other direction, the stick's d-pad emulation, held at 1 and 100,
-  1 to 100 in 98 repeats, presses with gaps never repeating), a wrapping row (Filter) held for 75
-  ticks stepping once, L1/R1 by 10 on the four colour rows (held at 1 and 100, nothing on Filter,
-  written on leaving the page), the rows that repeat, and Mirror mode's stick on the menus
-  (`ico_pad_menu_stick_x`, `docs/port/INPUT.md`).
-- `settings_photo_test.c`: the Settings screens through rd on a device, written as PNGs
-  (`settings_render`, which also draws the Touch screen page, the editor page and the main page
-  scrolled by nine Downs, `settings_main_scrolled.png`, the Picture and Developer pages, `settings_picture.png` and `settings_developer.png`, and Gameplay's Chains, Shadows and Cutscenes pages opened through Gameplay, `settings_gameplay_chains.png`, `settings_gameplay_shadows.png` and `settings_gameplay_cutscenes.png`, also at 1080p; the pause menu with the cursor on Options and on Achievements, in English and French, `settings_pause_stats_1080.png`, `settings_pause_stats_port_cursor_1080.png` and their `_fr` twins, where each row's halo per letter is measured off the presented picture and the rows off the cursor must match within 0.25, the row under it the same on Options as on Achievements, and the journey's lines on the right, which have nothing behind them, read over white and over black (`settings_pause_stats_white_1080.png`, `_black_1080.png` and their `_fr` twins: seven lines apart, each with enough dark pixels over white and light ones over black, the label and the value apart, `statsReadCheck`); the touch buttons keeping the disc's pictures through loads, `testTouchDiscCopy`: the slot table's stub driven by hand, never loaded the words, loaded and then unloaded the eight pictures from the port's copy with the same pixels, another texture in the slot never drawn, changed pictures copied again, a texture pack's picture of the sheet drawn from the slot while loaded and the words during loads, `settings_touch_disc_loaded_1080.png` and `settings_touch_disc_unloaded_1080.png`); with `--touch-boot` (`settings_render_touch_boot`) the touch buttons' pictures from a start's first draw alone, `testTouchBoot`: the copy kept in a file under `touch_boot_user` beside the test, a start played by naming the folder again with no sheet in a slot and the glyph rows' slots unset; the first start shows the words and writes the file when the sheet loads, the next shows the eight from the kept copy at its first draw with the first start's pixels and writes nothing when the sheet loads with the same pictures, changed pictures are copied and written again, a damaged file, another disc's and one written with the texture pack option's other state are not used and written again, and with no folder named no file is read, `settings_touch_boot_1080.png`; the file's bytes alone in `touch_disc_cache` (`touch_disc_cache_test`: the round trip, the size and every refusal); with `jpn` or `kor`, that disc's title and main page (`settings_render_jpn`,
-  `settings_render_kor`); `cn` the same for the Asian disc (`settings_cn`, `settings_extra_cn`,
-  `settings_extras_cn`, `settings_render_cn`, `ui_cn`, `gallery_cn`, `model_viewer_cn`); `ntsc`,
-  `aug6` and `jun26` run settings_extra_test's game variants pages, the Options window
-  (`testScroll`) and the boot's hand-over to the title with Skip the opening
-  (`testSkipOpeningTitle`: the boot's layout 4 handing over to 51, the title 9; issue 160) only
-  (`settings_extra_ntsc`, `settings_extra_aug6`, `settings_extra_jun26`: Cross
-  confirms, the 2001 notes, the demo's 7-hit barrier, its toughness row without American and no
-  Debug menu row; the window's edge moves through that disc's own cursor move).
-- `settings_extra_test.c`'s `testSecondCard`: Options > Gameplay > Second memory card from the
-  title and the pause menu, after the East Reflector door fix and before Film effect, Off by default; a
-  registered listener hears the current value, Right turns it on with one call and sets
-  `gameplay.second_memory_card`, the saved file has it, its note shows on the cursor, Left turns
-  it off with one more call; the cleared page still fits. `settings_test.c`'s `testBuild` reads
-  the Gameplay page's eleven rows, `testGameOptions` three Downs from the stick fix to Film effect, and
-  `settings_discs` (every disc) shows the row from both entries.
-- `settings_test.c`'s `testNewGameMouse` (`settings`): the New Game screen with the mouse
-  (`ui_mouse_tick`, 640 x 480): a hover moves nothing; a click steps Difficulty, opens Customize
-  (there a click turns Mirror mode On) and starts the game mirrored at Hard.
-- `settings_test.c`: Gameplay > Chains' four rows (the Chain swing speed and Chain swing slowdown rows
-  after Natural chains), their value text ("4 (original)", else the number), ten steps round
-  4..10, 1..4 with the key written as the number and the achievements untouched, and their notes after
-  Natural chains' note.
-- `settings_extra_test.c`'s `testNaturalChains` and `testSkipOpening`: Options > Gameplay > Chains >
-  Natural chains (the page's first row, before the chain rows) and Gameplay > Cutscenes > Skip the opening (the
-  page's first row), each opened through Gameplay (`openGameplayPage`, `openLink` in
-  `settings_fixture.c`) from the title and the pause menu, Off by default, Right on and the key,
-  saved, the note on the cursor, Left off, the page fitting, Back to Gameplay and then to the main
-  page.
-- `settings_extra_test.c`'s `testVariantsPage` (`testVariants`, and `testVariantsOtherDisc` on
-  `jpn`, `kor`, `ntsc`, `aug6`, `jun26`), from the title and the pause menu: no Game variants row
-  on Extras; Gameplay's ten labels and the two links, no journey row on Gameplay or its Chains page;
-  Light sword colour (shown with a light sword) and Stick stepped with their keys, kinds and notes;
-  Gameplay > Cutscenes' five rows (Keep zoom between shots hidden on the 2001 discs), No cutscene look-around and Ignore cutscene cameras on and off
-  with the achievements rule (the 2001 discs' own notes); `checkPageFits` on each; Developer's Debug
-  menu hidden without Developer mode, shown with it (not on the demo) before Back, its note, unbound
-  staying on Developer, bound opening the game's menu once and closing Options into the title or
-  the game.
-- `settings_difficulty_test.c` (`settings_difficulty`, and on every other disc
-  `settings_difficulty_<slug>`): the New Game screen's Difficulty row and Customize's pages run by the
-  real layout code: Normal, Hard (three knock-downs in a room), Easy round with their notes, nothing in
-  force before the confirm; the left stick stepping Difficulty one step a push (held 60 ticks: one),
-  toggling Mirror mode, and stepping Customize's Shadow speed; Customize opened on its first row, Shadows from it, Right on Shadow speed
-  turning the draft Custom (no config key, the journey in force untouched), No Shadows' row and note,
-  Back to Customize on the link and to the screen on Customize, Difficulty from Custom to Easy and back
-  to the kept Custom rows, an edit back to Normal's rows; Rules: the count greyed while the limit is Off
-  and not after, the limit around 0..9, Whole journey, Permadeath On and its note; START hands the draft
-  to the journey (`ico_difficulty_begin`: its rows, Custom, a New Game's origin and journey, counts 0);
-  a cleared Hard save's New Game+ starting at Hard, kept through Triangle and back, a cleared Custom
-  save's at Custom, the title's at Normal; Mirror mode and New Game+ (`testScreenRows`: no draft
-  rows, a step leaving the draft, kept by Difficulty, read-only greyed and refused);
-  `testNewGamePlusKept`: on the North American disc and the 2001 discs a New Game+ journey's save
-  continued in a new run is New Game+ again, a first journey's save continued after a New Game+
-  game is not (with or without the title between), a save with no entry is not, the title clears
-  the flag and the screen starts Off after a New Game+ journey; on the other four discs the title
-  leaves `gFlagGameClear` alone; the screen's
-  notes in two lines in every table; no
-  Customize note naming achievements; the pause menu's read-only view (no link from the title, the link
-  from the pause menu, the journey's values greyed with their note, a step ignored, Back to Gameplay on
-  the link, the New Game pages the draft's again); the journey line's text and the journey events' pop-ups (a counted
-  knock-down short of the limit, the limit and a Permadeath journey's end raise none; the refusal's does).
-- `settings_test.c`'s `testNewGameScreen`, `testNewGameMouse` and `testNewGameStartFlags`: the
-  screen's three rows round, Mirror mode and New Game+ set on Customize and applied at Start, the journey Normal after a plain confirm, the mouse's
-  click on Difficulty's arrows and value (a hover moving nothing) and the start with Hard, and on every
-  other disc Right then START putting Hard in force with that disc's Shadow toughness;
-  `settings_discs_test.c`'s `checkDraftRows`: every draft row on Customize's pages shown on every disc,
-  Hard's toughness, the toughness values the disc offers, the disc's toughness and No hints notes.
-- `settings_test.c`'s `testFreeMovement`: Options > Developer > Free movement after the Debug
-  menu, shown with Developer mode, Off by default, Right turning it on (`ico_free_movement`, the
-  key set and saved), its note on the cursor, Developer mode off leaving the row's value and
-  switching the movement off, Left turning it off; `settings_test.c`'s Developer page now lists six
-  rows (five on the demo); `settings_discs_test.c` shows the row on every disc with Developer mode
-  and walks Remap controls to its end: after the right stick's Right the Shortcuts heading passed
-  and its four rows, then Ask Yorda for a hint on the hint discs (pal, jpn, kor, cn), Reset to
-  defaults straight after Achievements page on ntsc, aug6 and jun26 (`settings_discs`,
-  `settings_discs_<slug>`); `strings_complete_test.c` checks the three new strings, and the
-  shortcuts' five, in the eight tables. `settings_test.c`'s `testRemapShortcuts` (`settings` and
-  each disc's): the page's order (24 pad rows, the heading, the four shortcuts, the hint where the
-  disc has hints, Reset, Back), every target once, the five labels within the 180-unit label
-  column in the eight languages, the cursor passing the heading both ways, F7 captured for
-  Achievements page and written as `achievements_page = "F7"`, Square clearing Save state
-  (`state_save = "none"`), Reset putting F5 back.
-- `settings_extra_test.c`'s `testScroll` (the Options window, [UI.md](UI.md#the-window)): Controls
-  from the pause menu, with a touch screen, opens at the top with the down mark only (Effects and Display fit in the window and do not scroll); Down on the window's last row scrolls one
-  row, Up on its first scrolls back; Up on the first row wraps to Back and Up on Back shows the end
-  on the last row; Down on Back shows the top on the first row; three wheel notches move three rows
-  across the edge; a click on a mark is Up or Down on the cursor's row; Characters from the pause
-  menu keeps its swatches with their rows in and out of view and its marks right of the swatches; a
-  reopen on Touch screen from the title, then Back, lands on Controls' Touch screen row with the
-  window scrolled to it. `checkPageFits` (the fixture) checks a page's window at every step: the
-  rows in view one slot each from `UI_SETTINGS_WIN_Y0`, at most `UI_SETTINGS_WIN_SLOTS`, Back in
-  view and last, every row the rule shows in view on a page that fits, the marks shown exactly
-  while rows are out of view that way, every row's note a pitch or more below the last row in view
-  (Back), so a note never covers Back. `settings_discs_test.c`'s `checkLanguageNote` puts the cursor on the Main page's Language
-  row from the title and from the pause menu on all seven discs: the note shown clear of Back on
-  the European disc, then `checkPageFits`. `testGraphicsApply` checks the countdown (Back hidden: two
-  rows, no window).
-- `start_lettering_test.c` (ctest `start_lettering`): the start-up screen's lines in the white
-  menu lettering (`start_lettering.h`, `menu_font.h` `UI_RIM_WHITE`) on the CPU: every lit texel
-  white, the alpha the faint-rim menu style's texel for texel, the band wider and taller than the
-  plain letters, one style for every language; every first-start line in every language table at
-  16:9, 20:9 with a camera-cut inset and 4:3, fitted inside its box of the start-up screen's
-  layout at no less than `UI_START_MIN_SCALE` of its size; the line drawer counting a line (no
-  device, well under a second).
-- `touch_disc_cache_test.c` (ctest `touch_disc_cache`): the touch buttons' kept pictures as a
-  file's bytes (`touch_disc_cache.h`) on pictures built by the test: the round trip, a copy with
-  pictures left out and a copy of none, the file's size for a disc's eight pictures, and every
-  refusal with its reason (another disc's, another version's, the texture pack option's other
-  state, a rectangle the running disc does not give the picture, and damage: a changed byte, cut
-  short, bytes added, empty, no header).
-- `strings_complete_test.c`: every language's table defines every `UiStrId`, none empty but
-  `UI_STR_NONE`, each with the English entry's printf conversions; the four pack notes filled
-  with each disc's serial (`ui_str_serial`); the sheet language's default and setter; the menu
-  language's rule (`ui_lang.c`, its inputs stubbed); a community translation's table (an id it has
-  not translated NULL, English at run time, at least half translated, its name in every table;
-  in the Brazilian Portuguese one, rows cobra838 corrected or filled; the Gameplay pages' three
-  names, Chains, Shadows and Cutscenes, in the eight tables' own words and NULL, English, in the
-  three community tables),
-  the translation in force (`ui_lang_text_resolve`: the European disc in English only, the six
-  other discs whatever their language word holds, each disc's own language when none is set), Auto
-  following it, the menu words over every sheet (`ui_menu_words_language`); the Japanese
-  line-break rules (`strings_complete`).
-- `subtitles_ru_test.c`: the Russian (bob-ttz) translation over the settings fixture: its 42
-  subtitles (the CSV's records, Yorda's eight second-play only, two lines of 50 characters at
-  most, a glyph each), the words `ui_subtitle_words` gives through `[game] text_language` and their
-  layout in the band, the Language row's entry after the five (the English game data, the key,
-  Auto, the menu words, back to English) and the five sheets' strips in its words, the same where
-  its words are the sheet's own (`subtitles_ru`);
-  on the six other discs the row, the key and the words (`subtitles_ru_jpn`, `subtitles_ru_kor`,
-  `subtitles_ru_cn`, `subtitles_ru_ntsc`, `subtitles_ru_aug6`, `subtitles_ru_jun26`). The Language row's step after it is now Russian
-  (cobra838), then Brazilian Portuguese, then English. `testLanguageRowOther` (the three
-  translations' tests alike): with the translation in force the game's menu words come from the
-  disc's own table on each of the six other discs.
-- `subtitles_ru_cobra838_test.c`: the same for the Russian (cobra838) translation, a copy of
-  `subtitles_ru_test.c`: its own 42 subtitles (his pull request's records, his words and not
-  bob-ttz's, the same eight second-play only), `[game] text_language = "ru-cobra838"`, the
-  Language row's eight entries (his the seventh, the key, Auto in his Russian from the file's key,
-  an untranslated row in English, eight steps back to English, Brazilian Portuguese after it) and
-  the strips with his words (`subtitles_ru_cobra838`, `subtitles_ru_cobra838_jpn`, `_kor`, `_cn`,
-  `_ntsc`, `_aug6`, `_jun26`, in the `settings_toml` lock).
-- `subtitles_pt_br_test.c`: the same for the Brazilian Portuguese translation (Igor Chagas,
-  ichagas7, issue 157), a copy of `subtitles_ru_cobra838_test.c`: its 42 subtitles (his CSV's
-  records, the same eight second-play only, two lines of 50 characters at most, a glyph each),
-  `[game] text_language = "pt-br"`, the Language row's eight entries (his the eighth, the key,
-  Auto in his Portuguese from the file's key, two untranslated rows in English, eight steps back
-  to English) and the strips with his words (`subtitles_pt_br`, `subtitles_pt_br_jpn`, `_kor`,
-  `_cn`, `_ntsc`, `_aug6`, `_jun26`, in the `settings_toml` lock).
-- `ui_mouse_test.c`: the pointer's arithmetic in the menus (`ui_mouse`).
-- `ui_test.c`: the embedded fonts, UTF-8, the runtime text; `testPickedOutline`: `kSheetInk`'s
-  five European rows are the user's pick of 2026-11-08 (rim on, rim grey 100, fill 255, dither on;
-  the falloff, levels, solid rule and Bayer matrix of that pick are `_Static_assert`s in
-  `port/render/test/sheet_ref.c`); each language's own Deja vu string
-  (`UI_STR_PHOTO_FILM_DEJA`); a Japanese popup body wider than the panel takes a second line, an
-  English one keeps its one; the popups' timing in seconds at the default 50 Hz and at 60 Hz
-  (`ui_popup_set_vsync_hz`) (`ui`); with `jpn` or `kor`, the glyph rows, the table sizes and the pad
-  convention on that disc (`ui_jpn`, `ui_kor`); `testFpsCounterPixels`: the Frame rate counter's
-  text (`ui_fps.h` `ui_fps_text_draw`) over light grey on a 2560 x 1440 Original present in each
-  form, light letters in both, pixels darker than the grey around them with the menu outline and
-  none plain (`ui_test_fps_plain.png`, `ui_test_fps_outline.png`) (`ui`).
-- Helpers: `settings_fixture.c`/`.h`, `headless_common.py`.
+The entries of the programs in `port/ui/test` are on the next page, at the top of its section of
+the same name ([TESTING_PROGRAMS_2.md](TESTING_PROGRAMS_2.md#portuitest)).

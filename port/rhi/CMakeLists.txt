@@ -185,6 +185,18 @@ if(ICO_RUN_TESTS)
     add_test(NAME rhi_gl_sync_wait COMMAND rhi_gl_sync_wait_test)
 endif()
 
+# --- How an OpenGL compile thread's context goes current (CPU only, every target)
+# gl/gl_current.c: without a surface only for an EGL context whose display
+# and OpenGL allow it, decided from the context's own kind and never from
+# SDL's refusal, on a fake of SDL's make-current whose GLX driver faults on
+# a NULL window once an EGL context was made (rhi_gl_current_test.c).
+add_executable(rhi_gl_current_test test/rhi_gl_current_test.c gl/gl_current.c)
+target_include_directories(rhi_gl_current_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_options(rhi_gl_current_test PRIVATE ${ICO_SEMANTIC_OPTIONS} ${ICO_PORT_WARNINGS})
+if(ICO_RUN_TESTS)
+    add_test(NAME rhi_gl_current COMMAND rhi_gl_current_test)
+endif()
+
 # --- The OpenGL compile wait's CPU clocks (CPU only, every target) -----------
 # gl/gl_cpu_clock.c: the rule that gives up on a compile only after the GPU
 # hang limit without progress (the compile thread's CPU clock, else the
@@ -369,7 +381,8 @@ include(rhi_device_table.cmake)
 # rhi_adapter.c: the exact-name match the Vulkan and Direct3D backends force
 # a pick with, and the device-list line's text. Each of those backends links
 # its own copy (a static library member, taken once).
-add_executable(rhi_adapter_match_test test/rhi_adapter_match_test.c rhi_adapter.c)
+add_executable(rhi_adapter_match_test test/rhi_adapter_match_test.c rhi_adapter.c
+               rhi_start_note.c)
 target_include_directories(rhi_adapter_match_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_options(rhi_adapter_match_test PRIVATE ${ICO_SEMANTIC_OPTIONS}
                        ${ICO_PORT_WARNINGS})
@@ -638,6 +651,7 @@ if(_ico_have_gl_lib)
         gl/gl_cmd.c
         gl/gl_compile.c
         gl/gl_cpu_clock.c
+        gl/gl_current.c
         gl/gl_device.c
         gl/gl_es_fall.c
         gl/gl_es_iface.c

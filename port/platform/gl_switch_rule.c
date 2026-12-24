@@ -61,6 +61,94 @@ const char *ico_auto_last_resort(int linuxDesktop, int chosen, int glesLinked, i
                : NULL;
 }
 
+void ico_auto_walk_mark(IcoAutoWalk *w, const IcoAutoFacts *f, const char *name)
+{
+    if (w == NULL || f == NULL || name == NULL) {
+        return;
+    }
+    for (int i = 0; i < f->n && i < 32; i++) {
+        if (f->order[i] != NULL && strcmp(f->order[i], name) == 0) {
+            w->tried |= 1u << i;
+        }
+    }
+    if (isEs(name)) {
+        w->glesTried = 1;
+    }
+}
+
+const char *ico_auto_walk_next(IcoAutoWalk *w, const IcoAutoFacts *f, const char *failed,
+                               int failedSoftware, const char **held)
+{
+    if (held != NULL) {
+        *held = NULL;
+    }
+    if (w == NULL || f == NULL || f->chosen) {
+        return NULL;
+    }
+    if (failed != NULL) {
+        ico_auto_walk_mark(w, f, failed);
+        if (failedSoftware && !w->final && w->passed[0] == '\0') {
+            snprintf(w->passed, sizeof w->passed, "%s", failed);
+        }
+    }
+    for (int i = 0; i < f->n && i < 32; i++) {
+        if (w->tried & (1u << i)) {
+            continue;
+        }
+        w->tried |= 1u << i;
+        if (f->order[i] != NULL && (f->linked == NULL || f->linked(f->order[i]))) {
+            return f->order[i];
+        }
+    }
+    if (!w->glesTried) {
+        const int esLinked = f->linked != NULL && f->linked("opengles");
+        const char *last = ico_auto_last_resort(f->linuxDesktop, f->chosen, esLinked, 0,
+                                                failed != NULL ? failed : "");
+        if (last != NULL) {
+            w->glesTried = 1;
+            if (f->glesHeld == NULL) {
+                return last;
+            }
+            if (held != NULL) {
+                *held = f->glesHeld;
+            }
+        }
+    }
+    if (!w->final && w->passed[0] != '\0' && (f->linked == NULL || f->linked(w->passed))) {
+        w->final = 1;
+        return w->passed;
+    }
+    return NULL;
+}
+
+void ico_auto_walk_spent(IcoAutoWalk *w, uint64_t ns)
+{
+    if (w == NULL) {
+        return;
+    }
+    w->failedTries++;
+    w->spentNs += ns;
+}
+
+const char *ico_auto_walk_spent_text(const IcoAutoWalk *w, char *out, size_t n)
+{
+    if (out == NULL || n == 0) {
+        return out;
+    }
+    if (w == NULL || w->failedTries == 0) {
+        snprintf(out, n, "no try before it");
+    } else {
+        snprintf(out, n, "%u %s that did not start, %.2f s", w->failedTries,
+                 w->failedTries == 1 ? "try" : "tries", (double)w->spentNs / 1e9);
+    }
+    return out;
+}
+
+int ico_auto_refuse_software(int linuxDesktop, int chosen, int final)
+{
+    return linuxDesktop && !chosen && !final;
+}
+
 int ico_gles_row_names(const char *const *all, int n, int verdict, const char *running,
                        const char **out)
 {
@@ -91,6 +179,36 @@ int ico_window_reuse(int android, const char *running, const char *want)
         return ICO_WINDOW_NEW;
     }
     return glWindow(running) == glWindow(want) ? ICO_WINDOW_KEEP : ICO_WINDOW_RESTART;
+}
+
+int ico_window_display_only(const char *driver)
+{
+    return driver != NULL && (strcmp(driver, "kmsdrm") == 0 || strcmp(driver, "vivante") == 0);
+}
+
+IcoWindowPlace ico_window_start_place(const char *driver, int mode, int fullMode, int w, int h,
+                                      int deskW, int deskH, const IcoDisplaySize *modes, int n)
+{
+    IcoWindowPlace p = {mode, w, h, ico_window_display_only(driver), 0};
+
+    if (!p.displayOnly) {
+        return p;
+    }
+    p.mode = fullMode;
+    if (deskW > 0 && deskH > 0) {
+        p.w = deskW;
+        p.h = deskH;
+    } else {
+        for (int i = 0; modes != NULL && i < n; i++) {
+            if (modes[i].w > 0 && modes[i].h > 0) {
+                p.w = modes[i].w;
+                p.h = modes[i].h;
+                break;
+            }
+        }
+    }
+    p.changed = p.mode != mode || p.w != w || p.h != h;
+    return p;
 }
 
 #define MARK_PROBING "probing "

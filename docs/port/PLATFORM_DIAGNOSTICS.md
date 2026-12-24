@@ -54,7 +54,7 @@ is added. On Android the handler
 then puts the system's handlers back so the system still writes its tombstone
 (`port/platform/diag_host.c` (`restore_handlers`)).
 
-On Windows, three exception codes are messages to a debugger and never crashes: 0x406D1388 (the thread-naming exception, which SDL raises for every thread it makes and some drivers raise too) and the two OutputDebugString codes 0x40010006 and 0x4001000A. Both handlers return `EXCEPTION_CONTINUE_EXECUTION` for them (the raise returns to its caller, as SDL's own temporary handler does) and log `diag: thread-name exception from <module> ignored (thread <id>)` once per raising module, at most eight modules, the module being the first stack frame outside kernelbase.dll and ntdll.dll; the unhandled filter's line ends `(reached the unhandled filter)` (`port/platform/diag_host.c` (`ico_diag_benign_exception`, `benign_note`); issue 142, where the filter reported 0x406D1388 as a crash and the report's wait ended the run a minute later).
+On Windows, three exception codes are messages to a debugger and never crashes: 0x406D1388 (the thread-naming exception, which SDL raises for every thread it makes and some drivers raise too) and the two OutputDebugString codes 0x40010006 and 0x4001000A. Both handlers return `EXCEPTION_CONTINUE_EXECUTION` for them (the raise returns to its caller, as SDL's own temporary handler does) and log `diag: thread-name exception from <module> ignored (thread <id>)` once per raising module, at most eight modules, the module being the first stack frame outside kernelbase.dll and ntdll.dll; the unhandled filter's line ends `(reached the unhandled filter)` (`port/platform/diag_host.c` (`ico_diag_benign_exception`), `port/platform/diag_os.c` (`diag_benign_note`); issue 142, where the filter reported 0x406D1388 as a crash and the report's wait ended the run a minute later).
 
 On Windows a run can end with the fault's own code (0xC0000005) and no `CRASH:` line: the code
 is the process's exit code only when no handler of ours ended it (every report ends with exit
@@ -68,14 +68,18 @@ ways are covered:
   ends at minicoro's dummy return address), so nothing reported it. The handler now walks the
   fiber's frames as the system's dispatcher does and reports the fault when no frame on the way
   has an exception handler (`ico_fiber_fault_unhandled`; a fault a library handles itself, such as
-  `IsBadReadPtr`'s, is left to it);
+  `IsBadReadPtr`'s, is left to it). A frame whose handler is MSVC's stack cookie check
+  (`__GSHandlerCheck`, the handler of most frames in Windows' own and the drivers' libraries,
+  `RaiseException` among them) does not count: that handler always passes the exception on. A
+  Windows 11 run showed the need: `RaiseException` on a fiber was judged handled through it, so
+  an exception raised by code with no handler went unreported;
 
 - a stack overflow on a game thread's fiber: the system handles a fault on the faulting stack, and
   an overflow into the stack's no-access guard page left it no room to write the exception's
   record, so it ended the process at once. Each Windows fiber stack now has a one-shot guard page
   `ICO_FIBER_GUARD_BAND` (16 KB) above its bottom; the overflow trips it with room left, and the
-  vectored handler reports `EXCEPTION_STACK_OVERFLOW` or `EXCEPTION_GUARD_PAGE (a stack overflow
-  on a game thread)` (`port/platform/fiber.h`, `ico_fiber_guard_hit`; CI's `windows` job runs
+  vectored handler reports `EXCEPTION_STACK_OVERFLOW` or `EXCEPTION_GUARD_PAGE (a guard page
+  touched: at a game thread's own, its stack overflowed)` (`port/platform/fiber.h`, `ico_fiber_guard_hit`; CI's `windows` job runs
   `fiber_test guard`);
 - a fault in another library (a graphics driver, `SDL3.dll`, the system's): the vectored handler
   leaves it to that library's own handlers and writes, once per library and at most eight,
@@ -87,7 +91,116 @@ ways are covered:
   every poll (250 ms) and writes `diag: the crash report's handler had been replaced by
   <library>+0x<offset>; put back` (at most four lines). A debugger sees a crash before the filter,
   which then never runs: `ico_pc: diagnostics: a debugger is attached to the game` at the start
-  says so (`port/platform/diag_host.c` (`foreign_note`, `filter_keep`, `ico_diag_arm_vectored`)).
+  says so (`port/platform/diag_os.c` (`diag_foreign_note`), `port/platform/diag_host.c`
+  (`filter_keep`, `ico_diag_arm_vectored`)).
+
+The guard pages made a fifth way, and issue 251's end code (0x80000001,
+`STATUS_GUARD_PAGE_VIOLATION`, after 24 s from a launcher, with no `CRASH:` line). A guard page
+raises that code on whichever code touches it: the system takes the touch as stack growth only
+when the page lies in the running stack (the thread's TEB stack words, which minicoro's switch
+swaps), so a read or write of another fiber's stack at its guard page's depth raised it on the
+toucher's fiber, where `ico_fiber_guard_hit` (the running fiber's band only) did not claim it,
+`EXCEPTION_GUARD_PAGE` was not a fatal code, no frame handled it and no unhandled filter runs:
+the run ended with that code and no word.
+
+What touched the page (a dump taken on Windows 11 at the fault, before the fix below): a stack probe. Setting a
+page to `PAGE_GUARD` also moves the calling thread's TEB StackLimit to the page above it: Main had
+made game thread #42, and its StackLimit was #42's guard page + 0x1000 while its StackBase and
+DeallocationStack were its own. minicoro's switch kept that limit with Main's context. An
+MSVC-built function with more than a page of locals (msvcrt's at `msvcrt.dll+0x7ae67`, rax 0x3ca0;
+on Direct3D 12 one of D3D12.dll's) probes its frame with `__chkstk`, which reads every page from
+StackLimit down to the frame: its first read was #42's guard page. Without guard pages that walk
+read ordinary pool memory, so nothing showed. `guard_arm` (`port/platform/fiber.c`) now puts the
+calling thread's three stack words back after each guard page it sets, and says so once:
+`fiber: setting the guard page at 0x<a> moved this thread's stack words (StackLimit 0x<old> to
+0x<new>, ...); put back, as on every guard page this run (issue 251: ...); said once`. A state
+saved on Windows whose context holds such a limit loads with the slot's own bottom as
+its limit (`fix_ctxbuf`). `fiber_test guard`'s `teb` case (Windows CI) checks it. The fixed
+build was run on the same Windows 11 PC on Vulkan, Direct3D 12 and Direct3D 11, 90 s each, past
+the point where the build without the fix ended there.
+
+Issue 259 is the same moved limit after the made thread has ended. A slot's pages are given back
+when its thread ends (`slot_release`), so the page under the stale limit is then no memory at
+all and the probe's first read is an access violation in place of the guard page's exception:
+the build without the fix ended on Windows 10 with `CRASH: EXCEPTION_ACCESS_VIOLATION (0xc0000005) at
+msvcrt.dll+0x72f57` and `the faulting access: reading address 0x3c10d76000` on Main, with the
+ordinary crash report since an access violation is a code the handler takes. `msvcrt.dll+0x72f57`
+is the probe's read (`test byte ptr [r11], r11b`, after `lea r11, [r11 - 0x1000]`) in every
+7.0.19041 build of msvcrt.dll (Windows 10 2004 to 22H2), where `__chkstk` loads the limit at
+`+0x72f3c`; the address is the pool's base 0x3c10000000 + 43 slots of 0x50000 + 0x6000, the
+guard page of game thread #43, and the report's thread list ends at #42. A log shows this face by
+those three things: the fault in msvcrt.dll (or another MSVC-built library) on a game thread, an
+address that is a slot's base + 0x6000 inside the pool the `state:` line names, and no thread of
+that slot's number in the list. The put-back removes it with issue 251: the limit never names
+another slot. `fiber_test guard`'s `gone` case (Windows CI) holds a maker's limit and its probe
+after the thread it made has ended; `gone-bare` sets the guard page once more with no put-back and
+prints how the probe then ends on that system (0x5d: the access violation at the ended slot's
+guard page address). Two rules cover the touch itself as a safety net:
+
+- another fiber's guard band or page (`ico_fiber_guard_slot`: any pool slot's, the running one's
+  excepted): not an overflow. The system has taken the guard off before the handler runs, so the
+  vectored handler writes, once per slot and at most eight, `diag: game thread #<n> <name>'s
+  stack guard page touched (<reading|writing> address 0x<address>) by code at <module>+0x<offset>
+  on <who>: not that stack's own overflow; the access goes on
+  as on an ordinary stack page and thread #<n>'s stack has no overflow alarm until it ends (issue 251)` and
+  returns `EXCEPTION_CONTINUE_EXECUTION`: the access completes as it did when the page was an
+  ordinary stack page. The line names the code that reached into the other stack,
+  and gives the address as the page's owner's stack bottom + 0x<offset>. `<who>` is the toucher:
+  `game thread #<m> <name> (OS thread <id>)` on a fiber, `the host between game threads (OS
+  thread <id>, the main thread)` on the main thread off a fiber, and `OS thread <id> (not a game
+  thread)` on a thread of its own (the render and submit threads, a library's). A second line,
+  `diag:   the touching code's stack pointer 0x<sp>; the thread's stack words (TEB): base, limit,
+  deallocation; its frames, newest first: <module>+0x<offset> ...`, gives where the toucher's own
+  stack was, what the system's thread block said it was (minicoro's switch sets those three
+  words), and the calls that led to the touch: on a fiber `ico_fiber_walk` walks the fiber's
+  stack (the same walk as `ico_fiber_fault_unhandled`), off one `ico_stack_walk` walks within the
+  thread block's limit and base; `(none: the stack pointer is outside those stack words)` when
+  neither holds the stack pointer. A debugger run on the issue (Vulkan and Direct3D 12) saw the
+  touch from `msvcrt.dll` and from `D3D12.dll` at another slot's guard page; this line is what
+  tells the call apart in a player's log (`port/platform/diag_os.c` (`diag_guard_touch_note`)).
+  The guard is not put back after a touch that is let through: the system takes it off as it
+  raises the exception, and the slot's page is armed again only when the slot's next thread
+  starts or a state is loaded (`port/platform/fiber.c` (`guard_arm`)). Until then an
+  overflow of that one thread's stack meets no guard page and runs into the no-access page
+  under it, which is the end with no line that every thread had before the guard pages; the log line's
+  "no overflow alarm until it ends" says which thread;
+- the last vectored handler (`last_vectored_handler`, added with first = 0): the system calls
+  such handlers in the order they were added, so it runs after the vectored handlers registered
+  before it and before the frames' own. It is first added before the window opens
+  (`ico_diag_arm_vectored`), and SDL's video, the graphics driver and overlays load after that,
+  so `ico_diag_last_handler_again` registers it again (the new one in, then the old one out)
+  once the renderer is open and after each Graphics API switch, with one line each time:
+  `ico_pc: diagnostics: the last exception handler is behind the handlers added so far (<when>)`.
+  A handler a library adds after the newest such line still runs after ours; a code that handler
+  would have taken is then reported as a crash, so a `CRASH:` line for a code other than the
+  usual faults, later than that line, is read with this in mind. On a game thread's fiber, an
+  exception of any code (the benign three excepted) that no frame there handles
+  (`ico_fiber_fault_unhandled`) is reported as a crash (`CRASH: <name> (0x<code>) ...`). A code
+  an earlier vectored handler takes, or a frame on the fiber handles, never reaches it; on
+  an OS thread of its own the unhandled filter reports it as before.
+
+What no handler in the process can see: a fast fail (`__fastfail`, the stack cookie's 0xC0000409,
+the heap's corruption stop) and `TerminateProcess` by another program. Such an end still leaves
+no `CRASH:` line; the next start's `ico_pc: the previous run ended: without a word` line and
+`exit-info.txt` say where it was.
+
+Every fatal end (a crash, an abort, the watchdog) ends the log with the same short block before
+`ico_pc: the run ended: <reason>`, so a reader that keeps only the log's last lines (a launcher's
+report cuts the log at a line count; issue 251's held ten lines) still has what ended the run and
+the start's facts:
+
+```
+ico_pc: ---- the end of this run in short (the lines above hold the detail) ----
+ico_pc: CRASH: <name> (0x<code>) at <module>+0x<offset> on game thread #<n> <name>[; <reading|writing|executing> address 0x<address>]
+ico_pc: this run: version <v>; <system>; GPU <name> (<driver>); <Graphics API>; <preset> preset, resolution <scale>, aspect <a>, framerate <f>
+ico_pc: the whole log: <path of ico-pc.log>; the report: <report-...zip in the logs folder, or none written>
+```
+
+The watchdog's end writes `ico_pc: the end: <reason>` in the `CRASH:` line's place. `this run`
+is the start's `ico_pc: summary:` line cut after its fifth field (`port/platform/diag_host.c`
+(`tail_block`); `diag_test` checks the block's order after a crash and the watchdog's line;
+`fiber_test guard` on CI's `windows` job runs the guard-page touch from another fiber, with and
+without the rule, and an unhandled exception code on a fiber).
 
 The log's stdout and stderr lines (`rd:`, `cdvd:` and the rest) wait in a 64 KB buffer on Windows,
 flushed once a frame by the main thread and by the crash report (`port/platform/host_config.c`
@@ -1157,6 +1270,285 @@ Off Android the system keeps no record: the line says so and uses the files alon
 (`ICO_TEST_EXIT_INFO` feeds records to the tests, [TESTING.md](TESTING.md)). Test: `exit_info`,
 `report`.
 
+### Ends no handler names
+
+Issue 243's Chromebook ended three starts 0.1 s in, inside SDL's start of its video system, with no
+line at all: no crash block, no `ico_pc: exit:` summary (which an `exit()` from a library would have
+printed, since `summary()` is an `atexit` handler set before the window opens), and no word of
+Xlib's on stderr (which is the log: `host_config.c` (`redirect_output`) reopens stdout and stderr on
+`ico-pc.log` with `freopen`, which keeps descriptor 2, so a library's own `fprintf(stderr, ...)` and
+`write(2, ...)` land in the log as they are; Windows buffers stderr in 64 KB blocks). Each end that
+left nothing now leaves a line (`port/platform/end_watch.h`, `end_watch.c`, Linux and macOS desktop
+builds; the other systems get empty stubs):
+
+- **Signals no other handler took.** The crash handler has SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGTRAP
+  and SIGABRT (and SIGUSR2 for sampling). `end_watch_install` takes SIGTERM, SIGINT, SIGHUP,
+  SIGQUIT, SIGPIPE, SIGSYS, SIGXCPU, SIGXFSZ, SIGUSR1, SIGVTALRM, SIGPROF, SIGSTKFLT and
+  SIGPWR where each is still at its default (one ignored or taken by someone else is left alone).
+  Not SIGALRM: the watchdog's and the GPU hang's box sets `alarm(30)` before it shows
+  (`diag_host.c` `fatal_exit`) and relies on that signal's default action to end a process whose
+  box does not return; the end is written before the box.
+  The handler writes one line with async-signal-safe calls only, marks `last-run.txt`'s end
+  (`last_run_end_async_first`, over the crash end's own writer), then puts the default back and
+  raises the signal again, so the process ends as it would have (the exit status and a core where
+  one is made are the same):
+
+  ```
+  ico_pc: the run ended: SIGPIPE (a write to a pipe or socket whose other end is closed, such as the display server's connection), from inside the game's own process
+  ico_pc: the run ended: SIGTERM (asked to end, by the system or another program), sent by process 4711 (user 1000)
+  ```
+
+  The first end stands: when `last-run.txt`'s end is already written (the watchdog's, a GPU
+  hang's, a crash's, a clean end), a later signal's words are not written over it, and the log
+  gets a second line, `ico_pc: last-run.txt keeps the end written before this one (the first end
+  stands)`. A signal that arrives while the watchdog's box is open therefore leaves the next
+  start's verdict the watchdog's, and the start rule below does not count it. The exit marker
+  (below) follows the same rule, except that it still writes over a `clean` an end-of-run step
+  wrote on the way out of an `exit()` the game did not call.
+
+  SIGPIPE is the one a display server that closes its connection gives an X11 program: libxcb
+  writes the request queue with `writev` (or `sendmsg` with descriptors) and no `MSG_NOSIGNAL`
+  ([libxcb `src/xcb_conn.c` `write_vec`](https://gitlab.freedesktop.org/xorg/lib/libxcb/-/blob/master/src/xcb_conn.c)),
+  and SDL ignores no signal. SIGKILL (the system's out-of-memory killer among its senders) cannot
+  be caught: the next start's verdict says the run ended without a word, the heartbeat's last
+  write says when.
+- **SDL's SIGINT and SIGTERM.** SDL takes both at its event start only where they are at their
+  default (`SDL_quit.c` `SDL_QuitInit`), and the game's quit request wraps SDL's
+  (`exit_bus.c` (`ico_exit_quit_watch_signals`)). `end_watch_sdl_before` puts them back to the
+  default just before SDL's video start and `end_watch_sdl_after` takes back each SDL left at the
+  default, so a SIGTERM during the start ends with the line above and one after it still asks the
+  game to quit.
+- **`exit()` from a library.** Xlib's default handlers print `XIO: fatal IO error` or `X Error of
+  failed request` and call `exit(1)`; libdbus calls `_exit(1)` on a lost bus with its exit-on-
+  disconnect set. An `on_exit` handler (glibc; `atexit` elsewhere) and an `at_quick_exit` one,
+  set at `ico_diag_init`, stay quiet once the game has said the end is its own
+  (`ico_diag_exit_known`: the game's `Exit`, the host loop's two ends, the first start cancelled,
+  a fatal box, `main` returning); else they log the status and the calls that led there, and mark
+  `last-run.txt`'s end with the first frame outside the C library:
+
+  ```
+  X connection to :97 broken (explicit kill or server shutdown).
+  ico_pc: exit: exit() from the game or the C library
+  ico_pc: the process is ending through exit(1) outside the game's own ends (a library's or the system's call; its words, if it wrote any, are the lines above); called from: libc.so.6+0x42138 (build ID ...) <- libc.so.6+0x422fa (build ID ...) <- libX11.so.6+0x48554 (_XDefaultIOError) <- libX11.so.6+0x48863 (_XIOError) <- libX11.so.6+0x46738 (_XReply) <- libX11.so.6+0x3b945 (XQueryExtension) <- ...
+  ```
+
+  A library SDL loads after the start (libX11, libwayland-client, a Vulkan driver) is named by the
+  dynamic loader (`dladdr`) where the crash handler's table, made at the start, does not have it.
+
+  After the line, on glibc, the handler ends the process with `_exit` and the same status: the
+  game's own exit steps ran before it (they are set after it, and the last set runs first), and
+  the rest of `exit()` is the libraries' destructors, where one can wait for a lock its own caller still holds. The
+  harness's driver that calls `exit(1)` inside `vkEnumerateInstanceExtensionProperties` (from
+  SDL's `X11_Vulkan_LoadLibrary`) left the process blocked in the Vulkan loader's destructor
+  (`pthread_mutex_lock` under `exit` in the debugger's stack) with no window until SIGKILL.
+  `_exit` itself runs no handler; the next start's lines below still name where it was.
+- **A start that hangs.** On Linux the heartbeat thread now starts with the log
+  (`main_host.c`, after `ico_diag_set_fatal_ui`), not after the window opened, so a start stuck in
+  the display's connection keeps writing `last-run.txt`. The watchdog's own limits start with the
+  game, after the window, so the display's start has a limit of its own, the watchdog's start
+  limit (`watchdog=` in `ico-pc.ini`, 30 s by default; 0 is off): a thread
+  (`start_guard_host.c`, `display_limit_main`) waits on SDL's video start and, when it has not
+  returned by then, logs `window: start: the display's start has not returned for 30 s (SDL's x11
+  video driver first: the window system does not answer); the run ends here, ...`, marks
+  `last-run.txt`'s end and ends the process (a box would need the display that does not answer).
+  With no window, the log and the Terminal are the only places to say what is known: a second log
+  line and two lines on the Terminal the game was started from (`ico_host_console_text`) give
+  it (`start_guard_window_step`, `start_guard_limit_words`). On ChromeOS's Linux environment
+  they say that ChromeOS's window service for Linux apps is not answering, that this is known
+  to happen after Chrome was restarted while Linux was running (for example by the Restart
+  button on chrome://flags), and that it comes back when the Chromebook is turned off and on
+  again; the sources are with the diagnostic program's same cause
+  ([DIAGNOSE.md](DIAGNOSE.md#the-summarys-rules)). Elsewhere: `The window
+  system of this session does not answer, so no window can open. Try logging out and in again,
+  or restart the computer, then start the game again.` Nothing to do inside Linux is named on
+  ChromeOS (no menu of the Terminal's icon, no line to type), and the game restarts nothing. On
+  ChromeOS this limit is the second line of defence: the window service is asked first, with a
+  limit of seconds ([below](#chromeoss-window-service-asked-before-the-display-opens)). The
+  case is issue 243's diagnostic report (a Chromebook's Linux up for 40 hours whose X11 socket
+  refused and whose Wayland compositor took a connection and never answered).
+  In the harness a SIGTERM did not end such a start either (it was still running 60 s later), so
+  without the limit only SIGKILL ended it.
+
+The next start then says what it found (`start_guard_begin`, before the video start):
+
+```
+ico_pc: the previous run (pid 5219) is still running, 41 s after its start, at starting: window: start: opening the display with SDL's x11 video driver first (the order: x11,wayland): it did not end, it is stuck there; its threads (name, state, kernel wait): ico_pc S do_poll, ico-heartbeat S hrtimer_nanosleep
+ico_pc: the previous run's last lines in its log (ico-pc-previous.log): X Error of failed request: BadWindow | ico_pc: the process is ending through exit(1) ...
+ico_pc: the previous start ended while opening the display with X11 (1 in a row; start-ends.txt)
+```
+
+The still-running check reads `/proc/<pid>/stat` (not a zombie, started within 3 s of
+`last-run.txt`'s start time by the boot time in `/proc/stat`) and `/proc/<pid>/exe` (this same
+program), so a reused pid is not taken for it. Before the video start one line names the
+session the display depends on (`start_guard_session_line`):
+
+```
+window: session: DISPLAY :0, its socket answers (its abstract name); WAYLAND_DISPLAY wayland-0, its socket answers; XDG_RUNTIME_DIR set, a folder; XDG_SESSION_TYPE wayland; DBUS_SESSION_BUS_ADDRESS set, its socket answers; SDL_VIDEODRIVER not set; SDL_VIDEO_DRIVER not set; Linux up for 812 s (boot id 7aee07c2)
+```
+
+Each socket is opened and closed at once (`answers`, `refuses (Connection refused)`, `is missing`; X11's abstract name first, as Xlib tries it);
+the values printed are the display names, not paths. "Linux up for" is `/proc/uptime`: on issue
+243's Chromebook `last-run.txt`'s boot id (the first 8 hex digits of
+`/proc/sys/kernel/random/boot_id`) was the same in every run across the player's ChromeOS
+restarts, so the time since Linux started says whether the virtual machine started again.
+SDL's D-Bus start is not an exit path: SDL connects with `dbus_bus_get_private` and turns
+exit-on-disconnect off at once (`SDL_dbus.c` `SDL_DBus_Init`), and libdbus registers on the bus
+before it turns it on (`dbus-bus.c` `internal_bus_get`), so a bus lost during that call fails the
+call. Tests: `end_watch`, `start_guard` ([TESTING_PROGRAMS.md](TESTING_PROGRAMS.md)).
+
+### Starts that end before their first picture
+
+`port/platform/start_guard.h` (the rule, pure, in `ico_platform`) and `start_guard_host.c` (the
+window build). Linux only: issue 243 and every proof are Linux's. On Windows, macOS and Android
+`start_guard_window_begin` returns the Graphics API it was given and nothing reads or writes
+`start-ends.txt` (the Windows object of `start_guard_host.c` has no reference to the rule's
+functions); Windows keeps its crash relaunch and retry ladder (`startup_retry.h`) as it was, and
+macOS has the end lines above only.
+
+A start counts as ended in the display when `last-run.txt`'s phase is the step
+`window: start: opening the display with SDL's <driver> video driver first` and its end is none, a
+crash or a signal or exit (above), or the run is still stuck there; in the renderer when the step
+is `creating the <api> window` or `starting the renderer on <api>` and the run has ended. A start
+that reached a later phase, or that the player closed, counts as passed. Never counted, and the
+counts left as they were:
+
+- an end by SIGTERM, SIGINT, SIGHUP or SIGQUIT (the terminal closed, Ctrl+C, a logout while the
+  game starts): `ico_pc: the previous start was ended from outside while it started (ended by
+  SIGTERM ...): not counted as a start that ended by itself`;
+- a previous run that is still running while its window or renderer is made: a first start on a
+  computer that draws with its processor takes a minute or more there, and a second launch
+  during it is no failed start. The line says `it may still be starting (a first start's shaders
+  can take a minute or more), so it is not counted as a start that ended`. Still running inside
+  the display's start-up does count (nothing legitimate takes seconds there);
+- the watchdog's end, a GPU hang's, a device loss (they have their own rules), whatever signal
+  follows them (the first end stands, above).
+
+A window the player closes while the start-up screen runs is a clean end: the close is latched
+and taken by the first pump after the start (`window_host.c` `s_quitLatched`), the run ends
+through its own steps and `ico_window_close` writes `clean`. The counts are kept in
+`logs/start-ends.txt` (not a setting; deleting it forgets them):
+
+```
+# ico-pc: starts that ended before their first picture (port/platform/start_guard.h); delete this file to forget them
+display x11 2
+renderer vulkan 2
+display_worked wayland
+renderer_avoid vulkan
+version <the running build's version text, its commit included>
+```
+
+- **The display.** After one end in the display, the next start tests both video drivers, each in
+  a process of its own (`/proc/self/exe` run again with `ICO_DISPLAY_PROBE=<driver>` in its
+  environment, the way `ICO_STARTUP_RETRY` restarts the game; the child opens SDL's video with
+  that driver alone and a hidden 64x64 window, prints `ico display probe: ok <driver>` and ends;
+  8 s at most, then it is ended): `window: display test in a separate process with SDL's x11
+  video driver: failed, ended by SIGPIPE; its last words: ... (0.21 s)`. When the driver that
+  ended failed and the other opened, the other goes first. After two ends in a row with one
+  driver, the other goes first whatever the tests said. The one that then reaches the first
+  picture is kept first (`display_worked`) until it ends two starts itself:
+  `window: video: this start: Wayland first (X11 ended the last 2 starts in a row while opening
+  the display)`.
+- **The Graphics API.** After two ends in a row in one API's window or renderer, the start takes
+  the next API this build has, in the order Vulkan, OpenGL, OpenGL ES, and keeps doing so
+  (`renderer_avoid`) until the player applies an API in **Options > Graphics**
+  (`start_guard_forget_renderer`) or the game's version changes: the file's `version` line holds
+  the version that wrote it (`ico_diag_version`'s text, the commit included), and a start of
+  another version, or one that finds no such line, forgets the passed-over API and the API's
+  count (`start_guard_version`), since a new build may have what ended the starts fixed:
+  `window: Graphics API: Vulkan was passed over after two starts in a row ended on it with
+  <the file's version>; this is another version of the game (<the running one>), so it is tried again
+  (start-ends.txt)`. The start that makes the switch shows a note for 12 s
+  (`UI_STR_START_GUARD_TITLE`, `_BODY`: `Vulkan did not start the last two times, so this start
+  uses OpenGL. You can change it in the Options.`) and logs `window: the note shown: ...`; the
+  starts after it show no note (its sentence would be false by then) and every one logs
+  `window: Graphics API: Vulkan ended two starts in a row before while the window or the renderer
+  was being made; this start uses OpenGL (until a Graphics API is applied in Options >
+  Graphics)` (`the last two starts` on the first). The configured API stays the key: when the
+  API switched to ends starts in its turn, the rule does not move on by itself, and the player
+  applies an API in the Options or deletes `start-ends.txt`. A driver crash the game sees goes
+  through the start-up retry (`startup_retry.h`), as before; this rule is for the ends it cannot
+  see.
+- The first picture (`ico_diag_present_enter`) clears both counts.
+
+### ChromeOS's window service asked before the display opens
+
+On ChromeOS's Linux environment (`ico_gpu_access_cros`) and with no video driver asked for by
+name, the game asks the window service itself before SDL's video start
+(`start_guard_host.c`, `window_service_check`; the parts in `port/platform/win_bridge.h`, libc
+only). SDL's Wayland and X11 drivers wait without a limit on a socket that takes a connection
+and never answers, which is how issue 243's start ran into the 30 s limit above.
+
+What ChromeOS's source says of the path (read, not tried on a Chromebook):
+
+- A Linux window reaches the screen through sommelier inside Linux, the virtual machine's
+  Wayland device and one Wayland socket per virtual machine. That socket is made once, when the
+  virtual machine starts: concierge binds it and hands it to Chrome
+  (https://chromium.googlesource.com/chromiumos/platform2/+/HEAD/vm_tools/concierge/vm_wl_interface.cc),
+  and Chrome keeps the server for it in memory
+  (https://chromium.googlesource.com/chromium/src/+/HEAD/chrome/browser/ash/guest_os/public/guest_os_wayland_server.cc).
+- The Restart button on chrome://flags restarts Chrome inside the user's session
+  (https://chromium.googlesource.com/chromium/src/+/HEAD/chrome/browser/ui/webui/flags/flags_ui_handler.cc),
+  and concierge stops only with the ui job
+  (https://chromium.googlesource.com/chromiumos/platform2/+/HEAD/vm_tools/init/vm_concierge.conf),
+  so Linux keeps running with a socket whose server is gone. Concierge keeps its copy of the
+  socket, so connections are still taken and never answered.
+- Nothing inside Linux can make a new socket on ChromeOS's side. Only a new start of the
+  virtual machine does.
+
+The check, in order, each step with a limit:
+
+1. The session's Wayland socket (`WAYLAND_DISPLAY`, `wayland-0` when unset) is asked for its
+   globals over a plain socket (`win_bridge_probe_wayland`: `wl_display.get_registry` and
+   `sync`, any answer of 8 bytes counts), 4 s at most (`WIN_BRIDGE_PROBE_MS`). When it answers,
+   one line is logged, `window: bridge: ChromeOS's window service answers (WAYLAND_DISPLAY
+   wayland-0, asked for its globals: N s)`, and the start goes on as before.
+2. Otherwise the X display's socket is asked for its connection setup
+   (`win_bridge_probe_x`, the 12-byte request with no authorisation, 2 s at most,
+   `WIN_BRIDGE_NEXT_MS`; any answer of 8 bytes counts, a refusal included: it shows a server that answers). A socket that only takes the
+   connection is not enough: Xwayland makes its socket before it has the bridge's answer. When
+   X answers, SDL is started with X11 alone.
+3. Otherwise, when `/usr/bin/sommelier` is there, the game starts a bridge of its own
+   (`win_bridge_start`): `sommelier --parent --socket=ico-pc-wl-<pid> --stable-scaling
+   --enable-linux-dmabuf`, the arguments of ChromeOS's own unit
+   (https://chromium.googlesource.com/chromiumos/containers/cros-container-guest-tools/+/HEAD/cros-sommelier/sommelier@.service),
+   as a child with the player's rights, on a socket of its own in `XDG_RUNTIME_DIR`. It waits
+   up to 3 s for the socket (`WIN_BRIDGE_START_MS`) and asks it as in step 1, 2 s at most. When it answers,
+   `WAYLAND_DISPLAY` names it for this run and SDL is started with Wayland alone. The child
+   gets the kernel's parent-death signal, is ended and collected at every exit
+   (`win_bridge_stop`, also by `atexit`), and its socket and lock files are removed; files left
+   by a run that was killed are removed at the next start (`win_bridge_sweep`, names whose
+   process is gone). ChromeOS's own bridge services and other apps' windows are not touched,
+   and nothing is restarted.
+4. When nothing above answered, and ChromeOS gave the game's own bridge no answer either
+   (silence, or its connection closed) or the Wayland socket took the connection and stayed
+   silent, no window can open and the run ends there: the Terminal gets what was found, the
+   log's place and `WIN_BRIDGE_KNOWN`'s words (`win_bridge_fail_words`), `last-run.txt`'s end
+   is `ended by the window service's check: it does not answer` (`WIN_BRIDGE_END_WORDS`),
+   which the start rule never counts (`start_guard_classify`), and the process exits with
+   status 1. With all three probes at their limits that is 8 s after the check began. In the
+   remaining cases (no sommelier, or it could not be started, with a socket that is missing or
+   refuses) the start goes on to SDL, whose drivers fail at once there, with the lines above.
+
+Every step is in the log's `window: bridge:` lines with its time. Nothing is asked of the
+player inside Linux, no privileges are asked for, and there is no setting for it.
+
+Shown in a replica, not on ChromeOS (a Debian guest with systemd, sommelier 0.20 built from
+ChromeOS's source and started by ChromeOS's own unit files, a headless Weston in Chrome's
+place reached over a plain socket in place of the virtual machine's Wayland device):
+
+- Chrome's place ended while a copy of its listening socket was kept, as concierge keeps one:
+  the Wayland socket takes a connection and gives no answer, the X socket likewise, an
+  SDL window on either waits without end, a new bridge instance gets no answer either, and
+  `systemctl --user restart` of the two services did not return in 30 s and changed nothing.
+  This is the reporter's Wayland fact, and it is why the game restarts nothing.
+- Chrome's place alive and Linux's bridge services stopped, or the bridge's process held: the
+  game's own bridge answers in 0.02 s and an SDL window shows its pictures through it; after
+  the end no process and no file is left, and after a kill of the game the bridge's process is
+  gone and its two files are removed by the next start.
+
+Not shown anywhere: the game's own bridge over a real virtual machine's Wayland device, and
+the probe's limits on a slow Chromebook.
+
 ### The AppImage's files at the exit
 
 A Steam Deck player's runs ended `CRASH: SIGBUS` at every exit, after the saves were written: an
@@ -1332,6 +1724,30 @@ names it and its size.
 The first read of a report is `tools/report_read.py` over the zip as attached: the run's identity
 against the issue form, how each run ended and the tables of time against load
 ([REPORT_READING.md](REPORT_READING.md)).
+
+### The dumps folder's path on the screen
+
+Where the game speaks of the dumps folder it shows the folder's full path (issue 258: a Chromebook
+player did not find it), on every platform the same way (`port/ui/settings_dumps.c`). The window
+host resolves it once (`port/platform/window_pictures.c` (`dumps_folder_tell`), after
+`ico_gpu_access_start`), logs `window: the dumps folder, as the menu and F12's notice name it: ...`
+and gives it to `ui_settings_set_dumps_folder`; the folder itself is neither made nor moved there.
+Three texts carry it through their one `%s`, on lines of its own, broken after a separator (or
+inside a name wider than the line): the row's note, the popup after its press, and the notice after
+F12's save (`ui_settings_dumps_saved`: `UI_STR_REPORT_PICTURE_SAVED` and its body, held
+`UI_DUMPS_SAVED_SECONDS`, 8 s, not queued twice). The notice waits until F12's `-present.png` is
+written (`photo_pump`), so it is not in that picture; an F12 pressed while it is still up has it in
+the `-present.png`, not in the frame's own `.png` or the zip. Main's rows fill the window, so the
+note has the room from the window's end to the screen's: it is set at the notes' 19 when it fits
+there and smaller, down to 14, when not (three lines come out at 15 to 18, by the disc's page font). A text too long for its
+buffer (256 bytes for a row, `UI_POPUP_TEXT` for a popup) leaves out the ChromeOS sentence first,
+then shows the path's end after three dots.
+
+On ChromeOS's Linux environment, when a folder of the path starts with a dot
+(`port/platform/gpu_access_linux.c` (`ico_gpu_access_files_hidden`)), `UI_STR_REPORT_PICTURE_HIDDEN`
+follows the path: the Files app shows the folder after Ctrl + . (the sources are in
+`settings_dumps.h`: Google's shortcut list, and ChromeOS's own code, whose filter is every name that
+starts with a dot, on any volume). Not tried on a Chromebook.
 
 ### The summary line
 

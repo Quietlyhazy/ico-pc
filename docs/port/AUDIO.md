@@ -596,15 +596,23 @@ for the two effect ids the IRX knows (4 and 8).
 ## The start-up screen's music
 
 While the start-up screen shows ([PLATFORM.md](PLATFORM.md#the-start-up-screen)), the music of the
-save couch plays softly from the disc: the stream the game opens with `openLayoutVoice(0x16)` in
+save couch plays from the disc: the stream the game opens with `openLayoutVoice(0x16)` in
 `ico2/common/src/layout_action.c` (`la_mc_confirm_save_file`), row 22 of `adpcmFile` on the
 European, Japanese, Korean and Chinese discs, 21 on the North American disc and the August 2001
 preview, 24 on the June 2001 demo (`IcoRegionInfo.save_music`, `port/core/region.h`). The game's
 sound path does not run yet, so the screen's music is a player of its own
-(`port/audio/start_music.h`, `port/platform/start_music_host.h`):
+(`port/audio/start_music.h`, `port/platform/start_music_host.h`). The same player plays over
+"Changing the graphics" (below).
 
+- **One music.** Heal, the save couch's music above, is the only start-up music; there is no
+  choice of another sound. (The title screen has none the start-up screen could play: the title's
+  stage and the stage after it have no environment sound rows on any of the seven discs, and the
+  title's own sound is a stream its script opens, `ico2/script/src/op.c` `titleAdpcm`.) A
+  config.toml that still holds `[audio] start_sound`, a key of test builds only, is left as it is:
+  nothing reads the key and no file is rewritten for it (`port/config/config.c` keeps a key it does
+  not know).
 - **When.** From `START_MUSIC_DELAY_MS` (1 s) after the screen's first draw in the start's form
-  (never a change's screen), once the disc is known (`port/data/early_disc.h`: on Android named
+  (a change's screen only inside a change session, below), once the disc is known (`port/data/early_disc.h`: on Android named
   before the window when its game data is there, on every system once the game data is mounted)
   and with the setting on and sound on (`[audio] enabled`). It fades in over 1 s and loops at the
   stream's own loop start (`adpcmFile`'s loop sector) as the game's stream reader does
@@ -625,8 +633,9 @@ sound path does not run yet, so the screen's music is a player of its own
 - **Output.** Its own SDL stream (`SDL_OpenAudioDeviceStream` at the stream's rate, S16 stereo, on
   `[audio] device`'s device or the default), opened when the fade in starts and closed once the
   fade out has played, about 60 ms queued ahead (`START_MUSIC_QUEUE_MS`), the gain applied as each
-  chunk is queued for the time it will play. The level is 25 % of full scale (`START_MUSIC_LEVEL`)
-  times Master volume times Music volume. When the last sound is put (a fade's end, a cut), the
+  chunk is queued for the time it will play. The level is the game's own (`START_MUSIC_LEVEL`:
+  the file's samples as decoded) times Master volume times Music volume: the music has no volume
+  of its own, it follows the game's (below). When the last sound is put (a fade's end, a cut), the
   stream is flushed (`SDL_FlushAudioStream`) and closed once its queue is empty or
   `START_MUSIC_DRAIN_SLACK_MS` (30 ms) after the queue's length has played: a stream resampling to
   the device's rate (the disc's 44042 Hz to a phone's 48 kHz) holds its last few frames back and
@@ -658,11 +667,105 @@ sound path does not run yet, so the screen's music is a player of its own
   SDL event filter from the screen's first draw to the release, which takes exactly these while
   the symbol shows (a mouse press inside not made from a touch and its release; a touch inside not
   made from the mouse, that finger's moves and its lift; a gamepad button and its release; M with
-  no modifier, not a repeat, and its release) and leaves every other event in SDL's queue in its
-  order. Gamepads: before the port's pad layer opens them (after the pipeline set) the music opens
+  no modifier, not a repeat, and its release) and leaves every other event in SDL's queue
+  in its order. Gamepads: before the port's pad layer opens them (after the pipeline set) the music opens
   each connected one for its buttons alone and drops the other events of those pads, which SDL
   makes only because of that open; they are closed right before the pad layer's open
   (`start_music_host_pads_to_game`).
+- **The volume.** There is one volume, the game's: Master volume, `[audio] volume`, the row
+  Volume at the top of Options > Audio, and under it Music volume, `[audio] music` (both 0 to 1
+  in the file, shown in per cent, a tenth a press). The start-up music has no volume of its own
+  and the start-up screen has no volume control: the speaker (the toggle above) is its only
+  control, and the music plays as loud as the game plays the same file on its save screen at the
+  same two settings (issue 252: a quarter of that is too quiet with the computer at full
+  volume).
+  - *The game's level.* On the save screen the game opens Heal as a stereo stream
+    (`ico2/common/src/layout_action.c` `openLayoutVoice`, `soundDataOpen` mode 2). Its two SPU2
+    voices are set to VOLL/VOLR `0x3FFF`, the left channel's voice left only and the right's
+    right only (`ico2/fumi/sound/adpcm_init.c` `adpcmDataSet`: `p->volL[j] = 0x3FFF`,
+    `SgStAdpcmChannelVolume`), which is the top of the SPU2's fixed volume: the level is the word
+    times two, `0x7FFE` of `0x8000` (`port/audio/spu2.c` `vol_write`). The voices' envelope holds
+    `0x7FFF` (`port/audio/stream.c` `st_adpcm_open`: ADSR1 `0x8080`, ADSR2 `0x808A`), the master
+    volume is `0x3FFF` on both cores (`ico2/fumi/sound/s_init.c` `SgSetMasterVol`), and each
+    stage is a multiply and a shift by 15 (`spu2.c`: `(s * v->env) >> 15`,
+    `(s * v->vol[0].level) >> 15`, `mul15(o, c->mvol[ch].level)`). The Music volume scales the
+    voices' volume words (`ico_audio_gain_voice`, `port/audio/mix_gain.h`) and the Master volume
+    the mixed block (`ico_audio_scale`, `port/audio/out_sdl.c`). So the game's mix gives the
+    file's decoded samples times 0.9999 times Music times Master, less what the SPU2's
+    interpolation from 44.1 to 48 kHz takes.
+  - *The mapping.* The music plays at `START_MUSIC_LEVEL` (1.0: the decoded samples as they are)
+    times Master times Music (`start_music_level`, `port/audio/start_music.h`): full scale at
+    100 % and 100 %, half at Master 50 %, silent at 0 of either. The finish sound is mixed at the
+    same level (below). `adpcm_stream_test`'s fourth case holds the two paths together: one file
+    (a sine at 87.5 % of full scale) through the game's own `adpcm_init.c`, the driver and the
+    SPU2 with the two volumes applied as the game applies them, and through the start-up
+    screen's decoder at `start_music_level`; over one second the game's mix reads 0.993 of the
+    start-up player's RMS and 0.996 of its peak at 100 % and 100 % (0.993 and 0.996 at 50 % and
+    60 %, 0.996 and 0.999 at 30 % and 100 %), the test's bound is 1 % each way, and neither path
+    clips.
+  - *When it is read.* On the main thread at each session's begin (the screen's first draw, a
+    change session's begin), through the wiring (`port/platform/start_music_wire.c` `master`,
+    `music`: `ico_config_get_float`, 100 % for a missing key) and held to 0..1; the worker plays
+    the whole session under them. Nothing on the start-up screen writes either key.
+  - *A change of graphics.* A change session shows no symbol and takes no input (the game owns
+    the events and the gamepads then). It reads `[audio] volume` and `[audio] music` from the
+    config at its begin, so it plays under the volumes Options has set since the start, and the
+    game's sound, paused for the change, resumes at the volume it had.
+  - *No key of its own.* `[audio] start_music_volume`, which some test builds wrote for a volume
+    of the music's own, is read by nothing: a file that has it keeps it untouched, as any key
+    the game does not know, and no key replaces it.
+- **The finish sound.** When the bar finishes (`START_EVENT_GAME_NEXT`, the event that starts the
+  fade out below: at the end of the start-up screen, of an Android restart's screen and of
+  "Changing the graphics"), the menus' "decide" effect plays once over the fade out: the low gong
+  the save screen plays when a choice is confirmed (`ico2/common/src/layout_action.c`
+  `POSITIVE_SE`, `soundSeDefPlay(412)` on the European disc and its family, `400` on the North
+  American disc and the two 2001 builds; `la_mc_save_file_select` and the overwrite question play
+  it, `la_save_processing` and `la_save_confirm_complete` play no sound of their own). Its place
+  is read from the disc's own tables in the boot ELF (`start_music_wire.c` `disc_gong`): the
+  region's `seDef` row (`IcoRegionInfo.menu_decide_se`, which must be named `decide`) gives the
+  effect's kind, the `seList` row of that kind in a common bank (banks 1 to 6, the last that lists
+  it) gives the bank, program and tone, and the `seFile` row gives the bank's header and body,
+  members of a pack read through an index of the reader's own (`ico_df_index_open`). On the seven
+  discs that is bank 4, `sound/ICO_SE/com_sys.hd` and `.bd` in `COMMON.DF`, program 0, tone 2.
+  `start_gong_parse` (`port/audio/start_music.h`) reads the effect's events from the header (the
+  key-ons at its start: note, velocity, tone record; a key-on after a wait is counted and left
+  out), each note's tone entry (centre note, fine tune, sample word, volume, pan) and checks the
+  samples against the body; `start_gong_render` decodes each sample (`adpcm.h`), plays it at its
+  own pitch (`ico_sndn2_pitch_compute`'s rule, `port/audio/sndn2_host.c`: a note at its centre
+  plays at 44100 Hz) resampled to the music stream's rate with its velocity, volume and pan
+  (`sce/libsndn2/sound.c` `panTable`), sums the notes and scales the sum so its peak is half of
+  full scale (`START_GONG_PEAK`). The European, Japanese, Korean, Chinese and North American
+  discs hold the same bank: three notes at once (two samples, one of them at two pitches), 1.0 s;
+  the August 2001 preview four notes, 1.34 s; the June 2001 demo one, 0.4 s. Not applied: the
+  SPU2's envelope (the samples decay on their own) and its reverb. A sound longer than
+  `START_GONG_MAX_MS` (3 s) or one whose sample loops is ended there with a 50 ms fade.
+  - *The mix.* On the music's own stream: from the chunk after the event the music, already
+    fading, is brought to half its level over `START_GONG_DUCK_MS` (10 ms), then the gong is added
+    at the same level (the music's, under Master and Music), its own peak half of it. Half
+    and half of one level cannot pass that level: with Master and Music at 100 % the music's
+    samples are at most full scale, so the two sum to at most full scale, the gong's peak half of
+    it, and nothing can clip at any setting (`start_music` mixes the gong over a full-scale
+    stream of either sign at level 1 and counts no held sample). The worker counts any sample it would have to hold
+    (`gongClipped`, 0 by this rule) and says so in its line. With the stream not open yet (the bar
+    finished before the music's delay had passed) it is opened for the finish sound alone, over
+    silence.
+  - *Its end.* The release does not cut it and does not wait for it: with the finish sound due or
+    playing, `start_music_release_for_game`, the screen's hidden event and a change's end leave
+    the worker to play it and the fade out to their end (the release's line says `the finish sound
+    still playing`); the worker then closes its stream and ends, and is joined at the next call
+    that looks (the hidden event, a later change, the window's close), its mount held until then.
+    So the game opens its own device, or a change resumes the game's output, while the gong's
+    last second still plays on the music's stream (SDL 3 opens each stream as a logical device of
+    its own). The window's close cuts it over 5 ms as it cuts the music. It is bounded: the sound
+    is at most 3 s and the worker begins it only within `START_GONG_LATE_MS` (250 ms) of the
+    event, else it is left out with a line (a worker still inside the disc or the device's open).
+  - *None.* `[audio] start_music` Off silences it with the music (the bank is not read at all), as
+    does a screen with no music worker (the game's start next before the first draw or before the
+    disc is named, no sound output, a read error). A disc where the sound cannot be found (a row
+    with another name, no common bank that lists it, a missing or unreadable bank, an effect the
+    reader does not know) plays none and logs one line with the reason. There is no config key
+    for it. A mute pressed after the bar has finished does not stop a finish sound already
+    playing.
 - **The end, in two steps,** so the game's start never waits on a fade:
   - *The fade out* begins when the start-up screen's own state says the game's start is next
     (`START_EVENT_GAME_NEXT`, `port/platform/start_screen.h`: every planned segment before the
@@ -703,24 +806,81 @@ sound path does not run yet, so the screen's music is a player of its own
     own open left behind), logged: `audio: start-up music: at the exit its reader had not ended
     after 2000 ms (...); it is left running (SDL's audio stays up)`. How long the steps between the event and the
     game's audio take is not measured here; the release's line gives it on each start.
+- **Changing the graphics.** A Graphics API or card applied from Options on desktop, the switch
+  back after one that did not start, and the renderer made again in place all run through
+  `ico_window_switch_backend` (`port/platform/window_switch.c`), which opens a change session
+  around the whole switch (`start_music_host_change_begin`, `_end`). The begin pauses the game's
+  own output with the call the Android lifecycle uses (`ico_audio_sdl_pause(1)`,
+  `port/audio/out_sdl.c`: the game's stream's device paused, so SDL's audio thread asks for no
+  more and the SPU2, rendered in that pull, stands still: its looping voices and its ADPCM streams
+  hold their place, and the game thread does not step during the switch either). The session then
+  plays the start-up music as the start does, under the Master and Music volumes the config has
+  at its begin, with the finish
+  sound at its bar's finish, silent when `[audio] start_music` is Off: its delay counts from the first draw of the
+  change's screen ("Changing the graphics", `START_MODE_CHANGE`), its fade out begins at that
+  screen's `START_EVENT_GAME_NEXT` (the pipeline set's last step), and a second change screen in the
+  same session (the switch back) goes on with it. It uses the game's mount
+  (`ico_early_disc_acquire` gives it), plays on SDL's audio as the game keeps it up (the session
+  never brings SDL's audio subsystem up or down), and has no symbol, no event filter and no
+  gamepads. The end, after the last window is made again and before a box the switch shows,
+  releases it as the game's start does (the finish sound left to play out, a fade still sounding
+  without one cut over 5 ms by its worker, nothing waited for; the worker joined at the next
+  session or the window's close) and then resumes the
+  game's output (the queue dropped and the sound ramped in from where the
+  SPU2 stood, at most one period of lead lost). The change and the Android lifecycle each hold
+  the pause under a bit of their own (`port/audio/pause_hold.h`, `ico_audio_sdl_pause_for`:
+  `ICO_AUDIO_PAUSE_CHANGE` here, `ICO_AUDIO_PAUSE_APP` for `ico_audio_sdl_pause`), and the
+  device resumes only when the last hold is given back: the app back from the background inside
+  a change does not start the game's sound under the change's screen, and a change that ends in
+  the background leaves it paused until the return (`audio: the output stays paused: <who> gave
+  its hold back, <who> still holds it`); a save state's load while held leaves the queue to that
+  resume. A change shorter than the delay plays nothing, the
+  game's sound paused all the same. "Changing the display" (`window_host.c` `display_progress`)
+  opens no session: its screen's events are ignored and the game's sound is left alone. On Android
+  a switch between Vulkan and OpenGL ES restarts the app, so its next screen is a start, which
+  reads `[audio] start_music` and the volumes again.
 
-Lines: `audio: start-up music: <path> (adpcmFile row <row> of <disc id>), <rate> Hz, <n> channels,
-looping from <t0> s to <t1> s (sectors <s0> to <s1>), level 25.0 % of full scale (25 % at Master
-100 % and Music 100 %)` when its stream opens (every value from the disc's own record, so the
+Lines: `audio: start-up music for the start: Heal and the finish sound at <p> % of full scale
+(the game's own level under Master volume <m> % and Music volume <m> %)` at the screen's first
+draw and `audio: start-up music for
+the change of graphics: ...` at each change, with `, silent ([audio] start_music is Off)` or `,
+silent (no sound output)` when it will not sound; `audio: the game's sound paused for the
+change of graphics` and `audio: the game's sound resumed after the change of graphics (paused <t>
+s)` around each change; `audio: start-up finish sound: seDef row <row> "decide" of <disc id>: bank <n>
+<header>, program <p> tone <t> (seList row <r>): <n> notes, <t> s at <rate> Hz, its peak 50 % of
+the music's level` when the track is opened, or `audio: start-up finish sound: none (<where>:
+<why>)`; `audio: start-up finish sound: played <t> s of <t> s, begun <ms> ms after the bar
+finished` when it has been queued to its end (`(cut)` when the window's close stopped it), or
+`audio: start-up finish sound: left out (its reader was ready <ms> ms after the bar finished, past
+the 250 ms allowed)`; 
+`audio: start-up music: Heal: <path> (adpcmFile row <row> of <disc id>), <rate> Hz, <n> channels,
+looping from <t0> s to <t1> s (sectors <s0> to <s1>), level 100.0 % of full scale (the game's own
+level at Master 100 % and Music 100 %)` when its stream opens, with `; opened for the finish
+sound alone` when no music will play on it (every value from the disc's own record, so the
 file's name is the disc's); `audio: start-up music turned off (the M key); kept in config.toml` (or
 `on`, by a click, a tap or a gamepad button) at each toggle; `audio: start-up music stopped
 (<why>); played <t> s` once at its end, the reason `faded out: the game's start is next`,
-`the screen ended: the game's sound starts` (cut by the release), `the start was stopped`,
+`faded out: the change of graphics is ending`, `the change of graphics ended` (cut by a change's
+end), `the screen ended: the game's sound starts` (cut by the release), `the start was stopped`,
 `turned off`, `no disc: none was
 known before the game started`, `read error: ...` (the disc's mount, the record, the file or a
 read) or `no audio device`; and `audio: start-up music: released in <ms> ms (<how>)` from every
-release, how being `silent already, its reader joined`, `the music still sounding: cut over 5 ms
-by its reader, ...` or `silent, its reader ...; joined at the first frame`; and `audio: start-up
+release, how being `silent already, its reader joined`, `the finish sound still playing: its
+reader plays it out, closes its stream and is joined later`, `the music still sounding: cut over
+5 ms by its reader, ...` or `silent, its reader ...; joined at the first frame` (`at the next change or
+the exit` after a change); and `audio: start-up
 music: fading out over 300 ms (the game's start is next)` at that event when it sounds. A read error is not tried again in that start
 (nor after a toggle): one stop line, silence, and at most the data layer's own line for the read
 that failed (for example the image reader's `iso9660: the CHD's block <n> cannot be read`).
 Tests: `start_music` (synthetic streams: the record, the decode, the loop seam, a blank tail, a read
-error, the level, the state, the ending and the cut; the release's place in `host_loop.c`) and
+error, the level under Master and Music and the Master volume's steps, the state, the ending
+and the cut; the release's place in
+`host_loop.c`; the finish sound from a bank made in memory, `port/audio/test/gong_fixture.h`:
+the pitch words, the effect read with its samples and the bad ones refused, the render's peak and
+pans, the mix over full-scale music at level 1 with no sample held, at each Master step within
+the music's level, nothing added at level 0;
+`window_switch.c`'s change session around the switch and its switch
+back, none in `window_host.c`) and
 `start_music_host` (the program's side over SDL's events with a fake output, on the test's own
 clock: `StartMusicWiring.ticks_ns` and `wait` give the music its time and its waits, the clock
 stands still until the test moves it and moves only between two whole looks of the worker, so
@@ -741,8 +901,23 @@ start and the open, an open that blocks (a draw, a step, the toggle, the release
 frame each return with the worker still inside it; the stream opened late closed unused, the close
 joining) and an open that never returns (the release and the first frame return, SDL's audio left
 up, the close giving up after exactly 2000 ms of the clock and leaving the worker, the program
-exiting with it still inside the open); `start_music_host_slow` is the same run with the fake
-device slow by the machine's clock, the same outcomes).
+exiting with it still inside the open), "Changing the display" (a change's screen with no session: nothing opened,
+the game's output untouched) and "Changing the graphics" after the start's release (the game's
+output paused before the session's stream opens, no symbol and the M key left alone, the stream
+opened 1 s of the clock after the change screen's first draw, SDL's audio neither brought up nor
+down, the fade out at its pipeline set's end, a switch back's second screen going on, the game's
+output resumed after the stream closed; a change shorter than the delay and one with the setting Off
+opening nothing, paused and resumed all the same), the finish sound (begun in the puts within a
+chunk of the bar's finish, above the music's level and under the mix's bound; the release and the
+first frame cutting and waiting for nothing; played out and the stream closed, every frame mixed;
+alone before the delay; none with the setting Off, after a mute, or on a disc without it; cut by
+the window's close; at a change's end with the game's output resumed before the stream closes)
+and the volume (the track's own samples at Master and Music 100 %, three tenths of them at 60 %
+and 50 %, the level in the start line; no volume control: the arrow keys, a click, a held move
+and a touch left of the symbol left alone, the D-pad's Left and Right toggling as any button,
+the volumes never written; the finish sound under a Master volume of 50 %; a change of graphics
+under the Master and Music volumes the config has then, with no key taken); `start_music_host_slow` is the same run with the
+fake device slow by the machine's clock, the same outcomes).
 
 ## Mixing and volume
 
@@ -1204,7 +1379,7 @@ port"):
 | `mix_gain` (`mix_gain_test.c`) | the gains: identity at 100 % (a voice slot too), scaling, sweep words, the stream categories (the hint voice as voice), the SE category with and without a voice bank test, the cache and its re-issue (a voice gain change re-issues the voice slots only) |
 | `voice_bank` (`port/game/test/voice_bank_test.c`) | the voice bank's file told by its name (any folder or case, nothing else); the rows of a synthetic `seFile` naming it (one, two, none, read again for another disc only); a vab is the bank's only while a voice row's effect bank entry is open with that id; the installed test through the real gains; every disc's hint voice streams against its region row |
 | `adpcm_slots` (`adpcm_slots_test.c`) | the game's `adpcm_init.c` with the driver stubbed: a stream already fading out gives its slot up at once when both stream slots are taken; the ending's six streams opened one over the other alternate the two slots and the two voice pairs, each open's line names its voices and hands the log watch its length |
-| `adpcm_stream` (`adpcm_stream_test.c`) | the game's `adpcm_init.c` on the real sequencer, driver and SPU2 with synthesized streams: a stream reopened on the voices a fade closed lands VOL 0x3FFF and is heard at its level; the ending's six-stream shape, each stream's level alone against its amplitude; stream 43's length (57.8 s) at 1x with 7 IOP ring wraps, no 10 ms of silence and the close at the file's length (about 2,900 vsyncs, about 2 s); the stream log lines |
+| `adpcm_stream` (`adpcm_stream_test.c`) | the game's `adpcm_init.c` on the real sequencer, driver and SPU2 with synthesized streams: a stream reopened on the voices a fade closed lands VOL 0x3FFF and is heard at its level; the ending's six-stream shape, each stream's level alone against its amplitude; stream 43's length (57.8 s) at 1x with 7 IOP ring wraps, no 10 ms of silence and the close at the file's length (about 2,900 vsyncs, about 2 s); the stream log lines; the save screen's music against the start-up screen's player: one sine file through the game's mix under the Music and Master volumes and through `start_music.h`'s decoder at `start_music_level`, RMS and peak within 1 % of each other at three settings, neither clipping (issue 252) |
 | `sndn2` (`sndn2_test.c`) | the driver and the sequencer against the IRX's code: transport and reply pages, packets as register effects, transfers, the pitch arithmetic and table (the disc's when `ICO_DISC_IMAGE` is there), an ADPCM stream through the half-fill scheme, the PCM mixer, a sound effect through the sequencer's pointer seams (its voice tagged effects, then voice once its vab is the voice bank under a faked test, scaled by the voice gain alone), a stream opened on a full packet page (AU-7); the audio lock with a counting fake: the serve takes it once (also when it logs), a gain change once, the reset and the register around a nested reset |
 | `libsd_irx` (`libsd_irx_test.c`) | the LIBSD.IRX reader on a synthetic module, the structural checks, the fallback without a disc |
 | `audio_pan` (`pan_test.c`) | mirror mode's swap and the per-vsync frame counts at 50 and 59.94 Hz |

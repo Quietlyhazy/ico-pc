@@ -106,7 +106,9 @@ The window, the picture's size and shape, and the speed.
   window. None of them changes your screen's resolution. Alt+Enter
   switches between Windowed and the other mode you used last. In Game
   Mode, the Steam Deck shows every game on the whole screen, whatever this
-  row says. This row is not on phones and tablets.
+  row says. On a handheld whose system has no desktop the game always takes
+  the whole screen, and this row shows Fullscreen and cannot be changed.
+  This row is not on phones and tablets.
 - **Vertical sync** stops the picture from tearing. With it off, the
   picture can tear if your screen allows it. With it on, **Video mode** at
   60 Hz (the normal choice) and **Frame rate** at 60 on a 60 Hz screen or
@@ -304,7 +306,9 @@ gives you, and that is how the game starts, with Motion blur strength at
 - **Glow:** the soft glow around bright light, and the flare of the sun.
   It is drawn at the PlayStation 2's size at every Resolution and spread
   over the picture the way the console spreads it: as soft as on the PS2,
-  and light on the graphics card.
+  and light on the graphics card. Off, nothing shines past its own edges,
+  but a bright sky or window stays as bright as it is meant to be. The
+  sun's disc is part of the glow, so with Glow off no sun is drawn.
 - **Glow between frames:** matters when Frame rate is above Original, with
   Glow on; otherwise the row is greyed out. The game makes its glow once
   for each of its own frames. **Original** keeps that glow for the frames
@@ -341,7 +345,8 @@ Changes you make here show in photo mode at once.
 
 This page is in the Options menu, under Effects. It only shows when your copy of the game can
 draw in more than one way, or your computer has more than one graphics card the game can use; if
-there is nothing to pick, the page is not shown.
+there is nothing to pick, the page is not shown. It also shows, with the row **Why is the game
+slow?**, whenever the processor is drawing the game instead of a graphics chip.
 
 - **Graphics API** picks what the game draws with: Automatic, Vulkan, OpenGL, OpenGL ES,
   Direct3D 12 or Direct3D 11, the ones your download has. OpenGL ES (Android and Linux) is
@@ -357,6 +362,12 @@ there is nothing to pick, the page is not shown.
   picks the same card: the fast one when there is one. Without Apply the choice is used from the
   next start. More, and why the Windows graphics setting for each app does not change it:
   [Choosing the graphics card](#choosing-the-graphics-card).
+- **Why is the game slow?** is only there while the processor draws every picture because no
+  graphics chip is in use (the Graphics API row then shows **(processor)** too). The game says so
+  in a box when it starts, with the cause it found and what to do; this row shows that box again,
+  for about 20 seconds, as often as you like. Choose it with Cross, Enter, a click or a tap. On a
+  Chromebook the box holds every step to take; why those steps are needed is explained in
+  [Playing on a Chromebook](CHROMEOS.md#graphics).
 - **Apply** shows under them when a choice is not what the game draws with now. Automatic
   counts as what it picked this time: for Graphics API, Vulkan, or the one the game moved on to
   when Vulkan did not start, and for Graphics card, the card Automatic picks; Apply is not
@@ -446,14 +457,24 @@ A change takes effect the next time you start the game.
   which you change on the game's own Options screen.
 - **Output device** picks the speakers or headphones to use. The default is
   your system's choice.
-- **Music while the game prepares** plays the game's "heal" track softly
+- **Music while the game prepares** plays the game's "heal" track
   on the start-up screen, the one with the title letters and the bar,
   while the game gets ready to start. It is On at
   first. You can also turn it off or on from that screen: tap or click
-  the speaker at the top right, or press any button on a controller or the
+  the speaker at the top right, or press a button on a controller or the
   M key. The music plays once the game knows your disc, so not on the very
   first start before the disc image is copied, and it fades out just before
-  the game starts.
+  the game starts. It also plays while the game changes its graphics (after
+  you pick a new Graphics API or graphics card on a computer); the game's own
+  sound pauses for that moment and comes back after. A change that takes
+  less than a second stays silent.
+  When the bar is full, the low gong you hear on the save screen plays
+  once, at the end of the start-up screen and at the end of a change of
+  graphics. Turning the music off silences the gong too.
+  The music and its gong are as loud as the game: they follow **Volume**
+  and **Music volume** at the top of this page, as the rest of the game's
+  music does, and have no volume of their own. To make them quieter or
+  louder, change those two.
 
 ## Controls
 
@@ -511,18 +532,24 @@ A change takes effect the next time you start the game.
   controller (or a Steam Controller) gets Xbox pictures, a Nintendo Switch
   Pro Controller or a pair of Joy-Cons gets Nintendo pictures, a GameCube
   controller gets GameCube pictures, a single Joy-Con held sideways gets
-  Sideways Joy-Con pictures, and any other controller, the keyboard, the
-  mouse and the touch screen get the PlayStation ones. The row shows which
+  Sideways Joy-Con pictures, a PlayStation 4 or 5 controller gets
+  PlayStation 4 / 5 pictures, a Stadia controller gets Stadia pictures, an
+  Amazon Luna controller gets Amazon Luna pictures, an NVIDIA SHIELD
+  controller gets NVIDIA SHIELD pictures, and any other
+  controller, the keyboard, the mouse and the touch screen get the
+  PlayStation ones. The row shows which
   Auto picked, for example **Auto (Xbox)**. You can also pick one yourself:
   **PlayStation**, **Xbox**, **Nintendo** (Switch, Wii U), **Wii Classic
   Controller**, **GameCube**, **Sideways Joy-Con**, **Ouya**,
   **Dreamcast**, **First Xbox** (the first Xbox's controller, with its
   Black and White buttons), **PSP/Vita**, **Wii Remote + Nunchuk**,
-  **Wii Classic Controller Pro**, **Nintendo 64** or **Xbox One / Series**.
+  **Wii Classic Controller Pro**, **Nintendo 64**, **Xbox One / Series**,
+  **Stadia**, **Amazon Luna**, **Amazon Fire** (the Fire TV game
+  controller), **PlayStation 4 / 5** or **NVIDIA SHIELD**.
   The Wii Classic Controller, Ouya, Dreamcast, First Xbox, PSP/Vita, Wii
-  Remote + Nunchuk, Wii Classic Controller Pro, Nintendo 64 and Xbox One /
-  Series pictures are only used when you pick them (Auto shows the Xbox
-  pictures for every Xbox controller). Buttons are
+  Remote + Nunchuk, Wii Classic Controller Pro, Nintendo 64, Xbox One /
+  Series and Amazon Fire pictures are only used when you pick them (Auto
+  shows the Xbox pictures for every Xbox controller). Buttons are
   shown by where they sit on the controller, so the bottom face button is
   always the one the game calls Cross:
 
@@ -537,10 +564,15 @@ A change takes effect the next time you start the game.
   | Sideways Joy-Con | bottom | right | left | top | SL | SR | | | stick | | |
   | Ouya | O | A | U | Y | LB | RB | LT | RT | LS | RS | |
   | Dreamcast | A | B | X | Y | C | Z | L | R | | | D |
-  | First Xbox | A | B | X | Y | White | Black | LT | RT | LS | RS | |
+  | First Xbox | A | B | X | Y | White | Black | LT | RT | LS | RS | Back |
   | PSP/Vita | | | | | L | R | | | | | |
   | Wii Remote + Nunchuk | A | B | 1 | 2 | C | | Z | | | | Minus |
   | Nintendo 64 | A | C-Down | B | C-Left | Z | R | C-Up | C-Right | | | L |
+  | Stadia | A | B | X | Y | | | | | | | Options |
+  | Amazon Luna | A | B | X | Y | LB | RB | LT | RT | LS | RS | action |
+  | Amazon Fire | A | B | X | Y | | | | | | | Back |
+  | PlayStation 4 / 5 | | | | | | | | | | | touchpad |
+  | NVIDIA SHIELD | A | B | X | Y | LB | RB | LT | RT | LS | RS | Back |
 
   An empty place shows the PlayStation picture there (or the word, for L3,
   R3 and Select): the controller has no such button, or no picture for it
@@ -554,14 +586,21 @@ A change takes effect the next time you start the game.
   them; where they do not (on Android, for example), Auto shows the
   PlayStation pictures in those two places instead of SL and SR. The
   stick presses L3 and R3 show as LS and RS with the
-  Xbox, Xbox One / Series, Nintendo, Ouya and First Xbox sets, on the
+  Xbox, Xbox One / Series, Nintendo, Ouya, First Xbox, Amazon Luna and NVIDIA SHIELD sets, on the
   touch screen's L3 and R3 buttons and in photo mode; the PlayStation set
   and the sets of controllers without stick buttons show the words L3 and
-  R3. Select shows the Back button with the Xbox set, View with Xbox One /
+  R3. Select shows the Back button with the Xbox, First Xbox and NVIDIA
+  SHIELD sets (each its own controller's), View with Xbox One /
   Series, Minus with the Nintendo, Wii Classic Controller (and Pro) and
-  Wii Remote + Nunchuk sets, L with Nintendo 64 and D with Dreamcast, on
-  the touch screen's Select button and in photo mode; the other sets show
-  the word Select. Not covered: button
+  Wii Remote + Nunchuk sets, L with Nintendo 64, D with Dreamcast, Options
+  with Stadia, the action button with Amazon Luna, Back with Amazon Fire
+  and the touchpad with PlayStation 4 / 5, on the touch screen's Select
+  button and in photo mode; the other sets show the word Select. On a
+  PlayStation 4 or 5 controller, pressing the touchpad is Select, as is
+  the Share or Create button; if you changed Select's controller button
+  before, your choice stays and the touchpad can be given it on the Remap
+  controls page; until then Auto shows the PlayStation pictures for that
+  controller, without the touchpad. Not covered: button
   names written in sentences and the Remap controls page stay as they
   are, and Start and the sticks are still words. With
   **Trigger stages** On, a button you put on a trigger's full pull shows a
@@ -1526,7 +1565,8 @@ behind the shadow creatures' eyes stay with the eyes as the camera moves.
 **Save a picture for a bug report** is the row just above Developer
 on the Options menu's first page. It is always there, and you do not need
 Developer mode for it. It saves what is on the screen 3 seconds after you
-press it, so leave the menu right away. It goes into the `dumps` folder as
+press it, so leave the menu right away. It goes into the `dumps` folder, whose
+full path the line under the row shows, as
 two `.png` pictures (the frame the game drew, and one ending in
 `-present.png` as your screen showed it) and a `.zip` file that also holds
 the log, with a list of what the area contained up to that moment and what
@@ -1561,9 +1601,8 @@ Ico about freely:
   came from there; it works as the Select button opens it in Developer mode.
   Switches achievements off. A save state made with Developer mode on and
   loaded with it off also switches them off until you restart the game, and
-  some of the menu's settings stay as the state had them until then. The June
-  2001 magazine demo has no Debug menu row: the demo's debug menu is not right for it (it is the August 2001
-  preview's).
+  some of the menu's settings stay as the state had them until then. What
+  is in the menu: [The debug menu](#the-debug-menu).
 - **Free movement** is Off or On. On, pressing L2 (Z on the keyboard) hands
   Ico to the sticks, as the people who built the game moved him about to test
   it: the left stick moves him over the ground, the right stick moves him up
@@ -1572,6 +1611,178 @@ Ico about freely:
   it is On. While it is On, **Invert camera up/down** is set aside, so
   pushing the right stick up always moves him up. It works on every disc,
   and only while Developer mode is On.
+
+### The debug menu
+
+Turn on Developer mode, then choose **Options > Developer > Debug menu**, or
+press **Select** while you play (on a touch screen, the Select button at the
+top in the middle). The menu shows **DEBUG MENU**, the disc's build date and
+the makers' list of fixed bugs. **Up** and **Down** move the cursor (the
+highlighted row is red, which can be hard to read on a bright or red
+picture), **Circle** opens a row, and **Cross** goes back one step
+(press it again, or Select, to close the menu). These buttons are the same on
+every disc. The game keeps running under the menu and keeps reading the
+controller, so the D-pad and Cross also move and act for Ico while you use
+it. On the title screen the title waits while the menu is open: the opening
+movie does not start under it, as when you are in Options. Files the tools
+write go in the `dev` folder of your
+[user folder](PORTABLE_MODE.md#where-your-saves-are).
+
+Every disc lists its own rows first, in the order its PS2 build had them.
+Where another disc's build had a row this disc's did not, and that row works
+on this disc, it comes after a line that reads `------ other discs ------`;
+the cursor steps over the line.
+
+- European, Japanese, Korean and Asian discs: 27 rows, all their own.
+- North American disc and August 2001 preview: 26 rows, all their own. Hint
+  Start is not there: those discs have no hints.
+- June 2001 demo: its own 25 rows, the line, then Tsuresari Time Zero from
+  the other discs.
+
+The rows, from the game's code. Every row has been tried on the port on the
+European and North American discs; on the June 2001 demo the lists, Stage
+Select and Debug Mode have been tried. Rows that use the second controller
+are noted below.
+
+- **Debug Mode**: a page of the makers' switches (the frame step, the debug
+  text, collision and character displays, enemy behaviour and more). Left
+  and Right change the highlighted one. Each disc lists its own switches in
+  its own order: 76 on the European, Japanese, Korean and Asian discs, 69 on
+  the North American disc, 67 on the August 2001 preview and 62 on the June
+  2001 demo. After them, on every disc but the June demo, the
+  `------ other discs ------` line and DebugZoom, the demo's camera zoom
+  row, which works on every disc. DebugZoom shows how far the camera is
+  zoomed: 100 % at rest, climbing toward 300 % while you hold R2 to zoom in.
+  Left and Right nudge it, but the camera moves it straight back, so it does
+  not stay where you set it (the June 2001 demo's own row does the same).
+  The other discs' other
+  switches are not added: the disc has no code that reads them. Triangle
+  saves the disc's own switches to the file `thisIsYourDebugOption` in the
+  dev folder, laid out as the disc's own build wrote it (DebugZoom is not
+  saved). With `debug_option` set in the `[dev]` part of the settings file,
+  the game reads that file at start-up; a file that does not hold exactly
+  this disc's list, such as one from another disc, sets nothing.
+- **Free Camera**: the makers' free camera, which stays where it is until
+  you move it. Right stick turns it (with R2 held, up and down raise and
+  lower it), left stick moves it, the D-pad's four directions set its speed
+  (1 to 4), and Select ends it. The makers moved it with a second
+  controller; with no second controller connected (and Keyboard for player
+  2 off), your controller, keyboard or touch screen does it and Ico stands
+  still until you press Select. On a touch screen the sticks work as in
+  play: put a finger down on the stick's side of the screen and slide it;
+  a finger that does not move does not push the stick. With a second
+  controller, that one moves the camera, as on the makers' kit. In places where the game moves the camera
+  along its own path, **Ignore cutscene cameras** (Debug Mode's
+  IgnoreDemoCamera) has to be on for the free camera to take over; the June
+  2001 demo's build has no such switch.
+- **Stage Select**: a list of the disc's areas; Circle takes you to the one
+  you pick. Some rows name areas the disc does not hold (the 2001 show's
+  sample areas and some unused areas); those show NOT ON THIS DISC and
+  Circle does nothing there.
+- **Target Object**: a list of the things in the area, to pick one for the
+  other tools.
+- **Stage Setting**: the tools for each area's light, shadows, fog and
+  picture (below).
+- **Way Test**: the editor for the paths characters follow (make, pick,
+  delete and insert points, play a path, quick save and load, save as text).
+- **Camera Editor**: the makers' editor for each area's fixed cameras. It
+  opens on the list of the area's camera groups. Up and Down choose a group,
+  Circle edits it (Up and Down choose a value, Left and Right change it),
+  Square goes to the group's camera points (Circle edits one; the sticks
+  move the camera and what it looks at, R2 held for up and down), Triangle
+  goes back a step and, from the group list, leaves the editor; Select
+  leaves it from any page. Leaving puts the game's own camera back, and the
+  debug lines on the screen go if they were off before. Your changes
+  are used by the area's camera when you leave, until the next area loads.
+  R3 saves the edited cameras to the dev folder. Like Free Camera it takes
+  your controller when no second controller is connected (Ico stands
+  still); with a second controller, that one runs it.
+- **Motion Viewer**: plays the characters' animations. Circle on a kind of
+  character the area does not have does nothing.
+- **Effect Tool**: the makers' tool for the effects.
+- **TextureList**: a list of the textures in memory.
+- **Snap Shot**: saves a picture of the screen in the dev folder's
+  `screenshots` folder, at the size Debug Mode's SnapSize sets (None saves
+  nothing).
+- **Memory Card**: the makers' memory card menu (load, save and more). It
+  works on the game's memory card, so a wrong choice can overwrite a save.
+- **STAFF ROLL TEST**: starts the closing credits.
+- **ADPCM TEST**: a list of the disc's voice and music streams; Circle plays
+  one and goes back to the menu. Every disc's list names streams it does
+  not hold (entries 2 to 5, the 2001 show's, and 72 entries on the June
+  2001 demo); those show NOT ON THIS DISC and Circle does nothing there.
+- **SE TEST**: a list of the game's sound effects; Circle plays one at Ico
+  (where Ico is not there, such as the title screen, it plays without a
+  place), and leaving the list stops them.
+- **REVERB TEST**: Up and Down set the sound's echo, 0 to 100 %.
+- **Game Over** and **Ending Demo**: in the discs' builds these do nothing
+  you can see: the game closes the menu and opens its list again at once.
+- **BackStage Test**: runs what happens away from Ico as if a very long time
+  had passed; the menu stays up.
+- **LoadINFO**: how much of each kind of file the game has loaded, for all
+  areas and for this one; Triangle marks the current amounts.
+- **Chara Info**: a list of the characters in the area; the one you pick
+  shows its state.
+- **Pad2 Control**: picks a character for the second controller to move
+  (it needs a second controller, or Keyboard for player 2).
+- **DispBox** and **DispBall**: a box or a ball drawn at Ico, whose place and
+  size the rows change.
+- **Collision Test**: a line from Ico and what it hits; the sticks move it.
+  With no Ico in the area, the line starts at the middle of the area
+  instead.
+- **Hint Start** (European, Japanese, Korean and Asian discs): the hint
+  Yorda is waiting to give starts now.
+- **Tsuresari Time Zero**: when Ico has left Yorda behind, the wait before
+  the Shadows come for her ends at once.
+
+While an area is loading (after Stage Select, a door, a film or a loaded
+game), the tools wait: the menu shows AREA LOADING and the tool's name in
+grey, and the tool does nothing until the new area is there, then opens. A
+tool that was already open when the area began to load goes back to the
+menu's list once the new area is there; choose it again to use it on the
+new area. Debug Mode and LoadINFO keep working while an area loads.
+
+**Stage Setting** holds the tools the people who built the game had for setting
+up each area's light, shadows and fog. Every disc lists its own rows first:
+
+- European, Japanese, Korean and Asian discs: 11 rows, all their own: Light
+  Tool, Shadow Tool, Fog Tool, Film Noise 1 to 4, Other Settings, Load
+  Settings, Save Settings and UnLock Quit.
+- North American disc, August 2001 preview and June 2001 demo: their own 6
+  (Light Tool, Shadow Tool, Fog Tool, Other Settings, Load Settings and Save
+  Settings), the line, then UnLock Quit from the other discs. Film Noise 1 to
+  4 are not there: they set up the Film effect you get after finishing the
+  game, which those discs do not have.
+
+To open it, press Down to Stage Setting and press Circle; Fog Tool is the
+third row, open it with Circle too. In every tool, Up and Down choose a row,
+Right and Left change its value (hold to keep changing it), and Cross goes
+back one step. The picture changes as you change a value, and your changes
+last until the next area loads.
+
+- **Light Tool** and **Shadow Tool**: the area's lights and shadows. Light
+  Tool is left with Select, as its header says, not Cross.
+- **Fog Tool**: Fog On/Off; Fog Color R, G and B, the fog's colour; Fog
+  Color A, how thick the fog is at its thickest; Fog Offset A, a light veil
+  of the fog's colour over the whole picture; Fog Near and Fog Far, where the
+  fog starts and where it is at its thickest; and Fog Strength, how strong
+  the fog is overall. The fog shows only while Options > Effects > Fog is on.
+- **Film Noise 1 to 4**: the four looks of the Film effect: tint, grain,
+  motion blur and softening.
+- **Other Settings**: the area's tint, zoom, texture filtering, picture
+  effects, depth of field, motion blur and softening (21 rows on the
+  European, Japanese, Korean and Asian discs, which add the hand camera's
+  limits, the cutscene zoom and the film grain's size; 17 on the 2001
+  discs).
+- **Save Settings** keeps the area's settings in a file in the dev folder
+  (`dev/object/stagesetting/`, one file for each area), and **Load
+  Settings** puts them back; the game itself never reads that file. On the
+  European, Japanese, Korean and Asian discs it also adds a line to
+  `change.txt` there saying when the area was saved; the other discs' builds
+  do not keep that file.
+- **UnLock Quit**: loads the area's saved settings and marks the area as
+  free for anyone to edit (the makers shared their settings files): it
+  writes a `.lock` file for the area there.
 
 ## The pause menu's journey panel
 
@@ -1702,7 +1913,7 @@ Under `[input]`, for the camera, vibration and the button pictures:
 | `mouse_hold = 0.75` | How many seconds the mouse must stay still before the camera swings back behind Ico. |
 | `rumble = true` | `false` stops all vibration: a gamepad's rumble and, on a phone, the phone's own. |
 | `light_bar = true` | The Light bar row of the Controls page: `false` and the game never changes a controller's light. |
-| `button_pictures = "auto"` | The Button pictures row: `"auto"`, `"playstation"`, `"xbox"`, `"nintendo"`, `"wii_classic"`, `"gamecube"`, `"joycon"` (Sideways Joy-Con), `"ouya"`, `"dreamcast"`, `"first_xbox"`, `"psp_vita"`, `"wii_remote"` (Wii Remote + Nunchuk), `"wii_classic_pro"` (Wii Classic Controller Pro), `"n64"` (Nintendo 64) or `"xbox_one"` (Xbox One / Series). Any other word counts as `"auto"`. |
+| `button_pictures = "auto"` | The Button pictures row: `"auto"`, `"playstation"`, `"xbox"`, `"nintendo"`, `"wii_classic"`, `"gamecube"`, `"joycon"` (Sideways Joy-Con), `"ouya"`, `"dreamcast"`, `"first_xbox"`, `"psp_vita"`, `"wii_remote"` (Wii Remote + Nunchuk), `"wii_classic_pro"` (Wii Classic Controller Pro), `"n64"` (Nintendo 64), `"xbox_one"` (Xbox One / Series), `"stadia"`, `"luna"` (Amazon Luna), `"fire"` (Amazon Fire), `"ps4"` (PlayStation 4 / 5) or `"shield"` (NVIDIA SHIELD). Any other word counts as `"auto"`. |
 | `trigger_stages = false` | The Trigger stages row. `true` turns it on, also while the row is hidden because no controller with analog triggers is connected. |
 
 Under `[game]`:

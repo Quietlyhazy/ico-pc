@@ -368,9 +368,9 @@ const char *const ui_strings_ru_cobra838[UI_STR_COUNT] = {
         "Для создателей пакетов: сохраняет части моделей в формате glTF в папку models/%s/dumps в папке пользователя.",
     [UI_STR_OPT_REPORT_PICTURE] = "Сохранить снимок для отчета об ошибке",
     [UI_STR_REPORT_PICTURE_NOTE] =
-        "Через 3 секунды сохранит скриншот экрана и лог об ошибках в ZIP-архив в папку dumps.",
+        "Через 3 секунды сохранит скриншот и лог в ZIP-архив в папку:\n%s",
     [UI_STR_REPORT_PICTURE_ARMED] = "Снимок через 3 секунды",
-    [UI_STR_REPORT_PICTURE_ARMED_BODY] = "Выйдите из меню.\nZIP-архив появится в папке dumps.",
+    [UI_STR_REPORT_PICTURE_ARMED_BODY] = "Выйдите из меню.\nZIP-архив появится в папке:\n%s",
 #if ICO_RC_TOOLS
     [UI_STR_OPT_SHARE_REPORT] = NULL,  /* English in his table: English */
     [UI_STR_SHARE_REPORT_NOTE] = NULL, /* English in his table: English */
@@ -1001,13 +1001,14 @@ const char *const ui_strings_ru_cobra838[UI_STR_COUNT] = {
     /* "Complete the game in 2h or less (in-game time)" */
     [UI_STR_ACH_MASTER_OF_THE_CASTLE_DESC] = NULL,
     /* ---- new since v0.12.2: English until translated ---- */
-    [UI_STR_REMAP_SHORTCUTS] = NULL,   /* "" */
-    [UI_STR_REMAP_STATE_SAVE] = NULL,  /* "" */
-    [UI_STR_REMAP_STATE_LOAD] = NULL,  /* "" */
-    [UI_STR_REMAP_STATES_PAGE] = NULL, /* "" */
-    [UI_STR_REMAP_ACH_PAGE] = NULL,    /* "" */
+    [UI_STR_REMAP_SHORTCUTS] = NULL,   /* "Shortcuts" */
+    [UI_STR_REMAP_STATE_SAVE] = NULL,  /* "Save state" */
+    [UI_STR_REMAP_STATE_LOAD] = NULL,  /* "Load state" */
+    [UI_STR_REMAP_STATES_PAGE] = NULL, /* "Save states page" */
+    [UI_STR_REMAP_ACH_PAGE] = NULL,    /* "Achievements page" */
     /* ---- new since v0.12.2: English until translated ---- */
-    [UI_STR_GRAPHICS_RESTART_REFUSED] = NULL, /* "" */
+    /* "Changing the renderer restarts the game, and this moment cannot be saved. Change it from the title screen." */
+    [UI_STR_GRAPHICS_RESTART_REFUSED] = NULL,
     /* ---- new since v0.12.4: English until translated ---- */
     [UI_STR_ISO_COPYING] = NULL,      /* "Copying the disc image" */
     [UI_STR_ISO_COPYING_LONG] = NULL, /* "This takes a few minutes" */
@@ -1016,6 +1017,39 @@ const char *const ui_strings_ru_cobra838[UI_STR_COUNT] = {
     [UI_STR_START_CHECKING] = NULL,   /* "Checking the disc image" */
     [UI_STR_START_PREPARING] = NULL,  /* "Preparing the game" */
     [UI_STR_START_BACK] = NULL,       /* "Press Back to stop" */
-    [UI_STR_OPT_START_MUSIC] = NULL,  /* "" */
-    [UI_STR_START_MUSIC_NOTE] = NULL, /* "" */
+    [UI_STR_OPT_START_MUSIC] = NULL,  /* "Music while the game prepares" */
+    /* "Music while the game gets ready. Tap or click the speaker at the top right, or press any button or M, to turn it off or on." */
+    [UI_STR_START_MUSIC_NOTE] = NULL,
+    /* ---- new since v0.12.6: English until translated ---- */
+    [UI_STR_VAL_GRAPHICS_SOFTWARE] = NULL, /* "processor" */
+    [UI_STR_SOFT_TITLE] = NULL,            /* "The graphics chip is not in use" */
+    /* "The system is drawing every picture with the\nprocessor: no graphics driver is in use, so the\ngame will be very slow." */
+    [UI_STR_SOFT_GENERIC] = NULL,
+    /* "ChromeOS is not giving Linux the graphics chip.\n1. Type chrome://flags#crostini-gpu-support in\nChrome's address bar and set it to Enabled.\n2. Do not press the page's Restart button: it\ndoes not apply this, and Linux apps may show no\nwindow after it.\n3. Turn the Chromebook off and on again, then\nstart the game again." */
+    [UI_STR_SOFT_NO_NODE] = NULL,
+    /* "This Chromebook's Linux has the graphics chip, but\nthe game could not use it, so it will be very slow.\nThe game found no setting that fixes this. To let it\nlook again, set Options > Graphics > Graphics API to\nAutomatic, turn the Chromebook off and on again, then\nstart the game again. That may not help. Please send\nico-pc.log from the logs folder to\ngithub.com/nathanialf/ico-pc/issues" */
+    [UI_STR_SOFT_NO_GROUP] = NULL,
+    /* "Linux can reach the graphics chip, yet the\nsystem is drawing with the processor, so the game\nwill be very slow. The cause is not known here:\nplease send us ico-pc.log from the logs folder." */
+    [UI_STR_SOFT_UNKNOWN] = NULL,
+    /* "The processor draws every picture: no graphics chip is in use, so the game is very slow." */
+    [UI_STR_GRAPHICS_API_SOFT_NOTE] = NULL,
+    [UI_STR_PAD_TOUCHPAD] = NULL, /* "Touchpad" */
+    /* ---- new since v0.12.6: English until translated ---- */
+    [UI_STR_START_GUARD_TITLE] = NULL, /* "The game changed its graphics" */
+    /* "%s did not start the last two times,\nso this start uses %s.\nYou can change it in the Options." */
+    [UI_STR_START_GUARD_BODY] = NULL,
+    /* ---- new since v0.12.6: English until translated ---- */
+    [UI_STR_GRAPHICS_SOFT_WHY] = NULL, /* "Why is the game slow?" */
+    /* "Shows the notice from the start again: why the graphics chip is not in use and what to do." */
+    [UI_STR_GRAPHICS_SOFT_WHY_NOTE] = NULL,
+    /* ---- new since v0.12.6: English until translated ---- */
+    [UI_STR_REPORT_PICTURE_SAVED] = NULL,      /* "Picture saved for a bug report" */
+    [UI_STR_REPORT_PICTURE_SAVED_BODY] = NULL, /* "The files are in this folder:\n%s" */
+    /* "This folder is hidden. In the Files app, Ctrl + . (period) shows it." */
+    [UI_STR_REPORT_PICTURE_HIDDEN] = NULL,
+    /* ---- new since v0.12.6: English until translated ---- */
+    /* "The processor is drawing every picture, so the game\nis very slow. You chose the Graphics API yourself.\nWith Automatic, the game looks for the graphics chip\nwhen it starts and says so if it cannot use it.\nSet Options > Graphics > Graphics API to Automatic,\nthen start the game again." */
+    [UI_STR_SOFT_CHOSEN] = NULL,
+    /* "The processor is drawing every picture, so the game\nis very slow. The game chooses how it draws when it\nstarts, so the next start may use the graphics chip.\nStart the game again to try it." */
+    [UI_STR_SOFT_NEXT] = NULL,
 };

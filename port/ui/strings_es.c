@@ -135,6 +135,7 @@ const char *const ui_strings_es[UI_STR_COUNT] =
         [UI_STR_PAD_MISC4] = "Botón extra 4",
         [UI_STR_PAD_MISC5] = "Botón extra 5",
         [UI_STR_PAD_MISC6] = "Botón extra 6",
+        [UI_STR_PAD_TOUCHPAD] = "Panel táctil",
         [UI_STR_PAD_LSTICK_LEFT] = "Stick izq. izquierda",
         [UI_STR_PAD_LSTICK_RIGHT] = "Stick izq. derecha",
         [UI_STR_PAD_LSTICK_UP] = "Stick izq. arriba",
@@ -396,10 +397,12 @@ const char *const ui_strings_es[UI_STR_COUNT] =
         [UI_STR_DUMP_MODELS_NOTE] =
             "Para creadores de paquetes: cada parte de modelo como archivo glTF en models/%s/dumps de la carpeta de usuario.",
         [UI_STR_OPT_REPORT_PICTURE] = "Imagen para un informe de error",
-        [UI_STR_REPORT_PICTURE_NOTE] =
-            "Guarda la imagen de la pantalla 3 segundos después, con el registro, como zip en la carpeta dumps.",
+        [UI_STR_REPORT_PICTURE_NOTE] = "En 3 segundos guarda la imagen y el registro como zip en esta carpeta:\n%s",
         [UI_STR_REPORT_PICTURE_ARMED] = "Imagen en 3 segundos",
-        [UI_STR_REPORT_PICTURE_ARMED_BODY] = "Sal del menú ahora.\nEl zip va a la carpeta dumps.",
+        [UI_STR_REPORT_PICTURE_ARMED_BODY] = "Sal del menú ahora.\nEl zip va a esta carpeta:\n%s",
+[UI_STR_REPORT_PICTURE_SAVED] = "Imagen guardada para un informe de error",
+[UI_STR_REPORT_PICTURE_SAVED_BODY] = "Los archivos están en esta carpeta:\n%s",
+[UI_STR_REPORT_PICTURE_HIDDEN] = "La carpeta está oculta. En la app Archivos, Ctrl + . (punto) la muestra.",
 #if ICO_RC_TOOLS
         [UI_STR_OPT_SHARE_REPORT] = "Compartir un informe de error",
         [UI_STR_SHARE_REPORT_NOTE] =
@@ -501,6 +504,23 @@ const char *const ui_strings_es[UI_STR_COUNT] =
         [UI_STR_VAL_GRAPHICS_AUTOMATIC] = "Automático",
         [UI_STR_GRAPHICS_API_NOTE] =
             "Aplicar cambia ahora; sin Aplicar, la elección se usa en el próximo inicio.",
+        [UI_STR_VAL_GRAPHICS_SOFTWARE] = "procesador",
+        [UI_STR_GRAPHICS_API_SOFT_NOTE] =
+            "El procesador dibuja cada imagen: no hay chip gráfico en uso, el juego va muy lento.",
+        [UI_STR_SOFT_TITLE] =
+            "El chip gráfico no está en uso",
+        [UI_STR_SOFT_GENERIC] =
+            "El sistema dibuja cada imagen con el procesador:\nno hay ningún controlador gráfico en uso, así que\nel juego irá muy lento.",
+        [UI_STR_SOFT_NO_NODE] = "ChromeOS no le da a Linux el chip gráfico.\n1. Escribe chrome://flags#crostini-gpu-support en la\nbarra de direcciones de Chrome y elige Enabled.\n2. No pulses Restart en la página: no aplica el\ncambio y las apps de Linux pueden quedarse sin\nventana.\n3. Apaga el Chromebook, enciéndelo de nuevo y\nvuelve a iniciar el juego.",
+        [UI_STR_GRAPHICS_SOFT_WHY] = "¿Por qué va lento el juego?",
+        [UI_STR_GRAPHICS_SOFT_WHY_NOTE] = "Muestra otra vez el aviso del inicio: por qué no se usa el chip gráfico y qué hacer.",
+        [UI_STR_SOFT_NO_GROUP] = "El Linux de este Chromebook tiene el chip gráfico,\npero el juego no pudo usarlo, así que irá muy lento.\nNo encontró ningún ajuste que lo arregle. Para que\nlo busque otra vez, pon Opción > Gráficos >\nAPI gráfica en Automático, apaga el Chromebook,\nenciéndelo de nuevo y vuelve a iniciar el juego.\nPuede que no sirva. Envía ico-pc.log de la carpeta\nlogs a\ngithub.com/nathanialf/ico-pc/issues",
+    [UI_STR_SOFT_CHOSEN] =
+        "El procesador dibuja cada imagen, así que el juego va\nmuy lento. Elegiste tú la API gráfica. En Automático,\nel juego busca el chip gráfico al iniciar y avisa si\nno puede usarlo. Pon Opción > Gráficos >\nAPI gráfica en Automático y vuelve a iniciar el juego.",
+    [UI_STR_SOFT_NEXT] =
+        "El procesador dibuja cada imagen, así que el juego va\nmuy lento. El juego elige cómo dibujar al iniciar, así\nque el próximo inicio quizá use el chip gráfico.\nVuelve a iniciar el juego para probarlo.",
+    [UI_STR_SOFT_UNKNOWN] =
+            "Linux llega al chip gráfico, pero el sistema\ndibuja con el procesador, así que el juego irá muy\nlento. Aquí no se sabe la causa: envíanos\nico-pc.log de la carpeta logs.",
         [UI_STR_OPT_GRAPHICS_ADAPTER] = "Tarjeta gráfica",
         [UI_STR_GRAPHICS_ADAPTER_NOTE] =
             "Qué tarjeta gráfica dibuja el juego. Aplicar cambia ahora; sin Aplicar, la elección se usa en el próximo inicio.",
@@ -960,6 +980,8 @@ const char *const ui_strings_es[UI_STR_COUNT] =
         [UI_STR_START_BACK] = "Pulsa Atrás para detener",
         [UI_STR_OPT_START_MUSIC] = ("Música mientras el juego se prepara"),
         [UI_STR_START_MUSIC_NOTE] =
-            ("Música suave mientras el juego se prepara. Toca el altavoz de arriba a la derecha o pulsa un botón o M para apagarla o encenderla."),
+            ("Música mientras el juego se prepara. Toca el altavoz de arriba a la derecha o pulsa un botón o M para apagarla o encenderla."),
+    [UI_STR_START_GUARD_TITLE] = "El juego usa otros gráficos",
+    [UI_STR_START_GUARD_BODY] = "%s no se inició las dos últimas veces,\nasí que este inicio usa %s.\nPuedes cambiarlo en las opciones.",
 };
 /* clang-format on */

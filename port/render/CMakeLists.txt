@@ -217,6 +217,7 @@ add_library(ico_render STATIC
     rd_interp_mesh.c # the interpolation's reads of a mesh's stream, kept while it is unchanged
     rd_reshow.c # a between-tick picture the same as the last rendered one's is shown again
     rd_glow_fold.c # the glow's mask computed in its reduction: WORK2 neither drawn nor read ([dev] glow_fold)
+    rd_glow_source.c # the marked light sources' own light with the glow off
     rd_glow_hold.c # the between-tick presents paste the glow of the tick's first present
     rd_join.c
     rd_local_probe.c # the desktop's local reads: the start-up cost probe
@@ -233,6 +234,7 @@ add_library(ico_render STATIC
     rd_perf_gap.c # the GPU's time between timed replays (pure)
     rd_pixel_plan.c # the VU pixel side at a fractional scale
     rd_pipeline.c
+    rd_pipeline_reach.c # the screen passes' reachable pipeline keys (moved out of rd_pipeline.c)
     rd_png.c
     rd_post.c
     rd_present.c
@@ -240,6 +242,7 @@ add_library(ico_render STATIC
     rd_present_info.c # rd_last_present_info's record: what the last present drew
     rd_icon_hold.c # the title's last picture held on screen while the icon capture's frames are drawn
     rd_replay.c
+    rd_gpu_init.c # the device start and end (moved from rd_replay.c for the file cap)
     rd_readback.c # the readbacks (moved from rd_replay.c for the file cap)
     rd_live_pic.c # the live picture check's picture: DISPLAY read at its slot's recycle, armed alone
     rd_why_fake.c # the why steps' planted faults (the tests' ICO_RD_WHY_FAKE) and upload note
@@ -344,7 +347,7 @@ add_executable(rd_replay_tool tools/rd_replay_tool.c tools/rd_replay_region.c
                               tools/rd_replay_crack.c tools/rd_replay_folddesign.c tools/rd_replay_sheettri.c
                               tools/rd_replay_l0fill.c tools/rd_replay_l0acct.c tools/rd_replay_holdtick.c
                               tools/rd_replay_traffic.c
-                              tools/rd_replay_layers.c
+                              tools/rd_replay_layers.c tools/rd_replay_files.c
                               ../platform/dump_zip.c)
 target_compile_options(rd_replay_tool PRIVATE ${ICO_SEMANTIC_OPTIONS} ${ICO_PORT_WARNINGS})
 target_include_directories(rd_replay_tool PRIVATE ../platform)
@@ -1049,7 +1052,8 @@ add_executable(rd_debug_test test/rd_debug_test.c
     "${CMAKE_SOURCE_DIR}/ico2/seki/src/GifPacket.c"
     "${CMAKE_SOURCE_DIR}/ico2/seki/src/DisplayList.c"
     "${CMAKE_SOURCE_DIR}/ico2/seki/src/DmaPacket.c"
-    "${CMAKE_SOURCE_DIR}/port/data/sifdev_host.c")
+    "${CMAKE_SOURCE_DIR}/port/data/sifdev_host.c"
+    "${CMAKE_SOURCE_DIR}/port/game/debug_menu_gate.c")
 ico_include_dirs(common _ico_common_incs)
 target_include_directories(rd_debug_test PRIVATE ${_ico_common_incs}
                            "${CMAKE_SOURCE_DIR}/port/shaders" "${CMAKE_SOURCE_DIR}/port/math"
@@ -1059,6 +1063,10 @@ target_compile_options(rd_debug_test PRIVATE ${ICO_SEMANTIC_OPTIONS} ${ICO_GAME_
                        ${ICO_GAME_WARNINGS})
 # sifdev_host.c opens host0: files through host_fs (ico_widen, ico_mkdir)
 target_link_libraries(rd_debug_test PRIVATE ico_render ico_math ico_host_fs)
+# the gate reads the game's headers as port/game's object does (typedef.h's
+# old-style declarations)
+set_source_files_properties("${CMAKE_SOURCE_DIR}/port/game/debug_menu_gate.c" TARGET_DIRECTORY
+                            rd_debug_test PROPERTIES COMPILE_OPTIONS "-Wno-strict-prototypes")
 
 # rd_passring_test: the pass ring the device-loss report prints
 # (rd_passring.c): order, wrap, the replay table, the replays printed, the line
@@ -1601,6 +1609,17 @@ if(ICO_RUN_TESTS)
                          ENVIRONMENT "${_env};ICO_VK_FAKE_LIMITS=moltenvk")
     set_tests_properties(rd_blur_glow_fold_tile_on PROPERTIES
                          ENVIRONMENT "${_env};ICO_VK_FAKE_LIMITS=moltenvk;ICO_RD_GLOW_FOLD=1")
+    # rd_blur's glow off case with every state in the pipeline keys
+    # (ICO_VK_FAKE_NO_DYNAMIC=1, the tile-based phones'): the light sources'
+    # colour mask is part of their key there, and the start-up set must hold it
+    set(_gos "${CMAKE_CURRENT_BINARY_DIR}/glow_off_static")
+    file(MAKE_DIRECTORY "${_gos}")
+    add_test(NAME rd_blur_glow_off_static
+             COMMAND rd_blur_test --only glow_off
+             WORKING_DIRECTORY "${_gos}")
+    set_tests_properties(rd_blur_glow_off_static PROPERTIES
+                         SKIP_RETURN_CODE 77 TIMEOUT 900
+                         ENVIRONMENT "${_env};ICO_VK_FAKE_NO_DYNAMIC=1")
     # the same tests and expectations in the two-pass blend
     # fallback (ICO_RD_NO_DUAL=1: lavapipe has dualSrcBlend, so it is forced)
     set(_env_nodual ${_env} "ICO_RD_NO_DUAL=1")

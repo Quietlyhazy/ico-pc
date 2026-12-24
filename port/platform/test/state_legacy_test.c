@@ -168,6 +168,9 @@ static void check_carry(const char *name, const IcoLegacyTable *t)
           name, judged, t->n_hash, with);
 }
 
+/* the table's symbol file as the load places it: every function it cuts has
+   its hashes; an earlier release's namesakes file (t->namesakes_only) holds
+   functions of a repeated name and the anchor alone */
 static void check_rows(const char *name, const IcoLegacyTable *t)
 {
     IcoSymTabEnv env;
@@ -183,8 +186,20 @@ static void check_rows(const char *name, const IcoLegacyTable *t)
     env.text_hi = env.image_hi;
     env.arch = ICO_CODE_A64;
     st = ico_legacy_symtab(t, &env, why, sizeof why);
-    CHECK(st != NULL && st->n_unit > 10000 && st->code_from,
+    CHECK(st != NULL && st->n_unit > (t->namesakes_only ? 400u : 10000u) && st->code_from,
           "%s: its symbol file places at an image (%s)", name, st != NULL ? "" : why);
+    if (st != NULL && t->namesakes_only) {
+        size_t lone = 0;
+
+        for (i = 0; i < st->n_unit; i++) {
+            lone += st->unit[i].unique &&
+                    strcmp(ico_symtab_name(st, st->unit[i].name), "ico_diag_init") != 0;
+        }
+        CHECK(lone < st->n_unit / 10,
+              "%s: its namesakes file holds functions of a repeated name (%zu of %zu held once: "
+              "a symbol at one of their addresses)",
+              name, lone, st->n_unit);
+    }
     if (st != NULL) {
         size_t hit = 0;
 
@@ -215,10 +230,9 @@ static void check_rows(const char *name, const IcoLegacyTable *t)
    file cuts every function it hashes */
 static void check_table3(const Dir *d, const char *name, const char *commit)
 {
-    char why[200], found[64], path[128];
+    char why[200], found[64];
     IcoLegacyTable *t;
-    void *gz = NULL;
-    size_t gz_n = 0, i, differ = 0;
+    size_t i, differ = 0;
     int sorted = 1;
 
     CHECK(ico_legacy_find(dir_read, (void *)d, "android-arm64", commit, found, sizeof found) == 1 &&
@@ -230,7 +244,7 @@ static void check_table3(const Dir *d, const char *name, const char *commit)
         return;
     }
     CHECK(t->record == 3 && t->verify_rules == 2 && t->hash_rules == ICO_CODE_HASH_RULES &&
-              t->n_run == 0 && t->syms == NULL,
+              t->n_run == 0,
           "%s: format 3 records' hashes, rules %d and %d, no texts", name, t->verify_rules,
           t->hash_rules);
     CHECK((long)t->n_hash == manifest_num(d, name, "hashes") && t->n_hash > 10000,
@@ -246,43 +260,28 @@ static void check_table3(const Dir *d, const char *name, const char *commit)
     CHECK(differ > 0 && differ < t->n_hash / 100,
           "%s: %zu functions hash apart under rules 2 and 3 (a few: the rules changed little)",
           name, differ);
-    snprintf(path, sizeof path, "%s/" ICO_LEGACY_SYMS, name);
-    if (!manifest_has(d, name, "file " ICO_LEGACY_SYMS)) {
-        /* a table of the code hashes alone (every one but the newest release's) */
-    } else if (dir_read((void *)d, path, &gz, &gz_n, why, sizeof why) == 0) {
-        size_t n = 0;
-        char *txt;
-
-        if (manifest_has(d, name, "file " ICO_LEGACY_SYMS ".1")) {
-            /* a symbol file over the repository's cap for one file is kept in two parts */
-            void *more = NULL, *both;
-            size_t more_n = 0;
-
-            snprintf(path, sizeof path, "%s/" ICO_LEGACY_SYMS ".1", name);
-            CHECK(dir_read((void *)d, path, &more, &more_n, why, sizeof why) == 0,
-                  "%s: its symbol file's second part reads", name);
-            both = realloc(gz, gz_n + more_n + 1);
-            if (both != NULL && more != NULL) {
-                memcpy((char *)both + gz_n, more, more_n);
-                gz = both;
-                gz_n += more_n;
-            }
-            free(more);
+    /* the symbol file as the load reads it (ico_legacy_load: syms.gzip
+       and syms.gzip.1 when the manifest lists it), never put together
+       here: the namesake rule's ico_legacy_symtab reads the table's own */
+    if (manifest_has(d, name, "file " ICO_LEGACY_NAMESAKES)) {
+        /* an earlier release's: the part of its symbol file the namesake
+           rule reads */
+        CHECK(t->syms != NULL && t->syms_n > 0 && t->namesakes_only,
+              "%s: its namesakes file loads with the table", name);
+        if (t->syms != NULL) {
+            check_rows(name, t);
         }
-        txt = ico_symtab_gunzip(gz, gz_n, &n);
-
-        t->syms = txt;
-        t->syms_n = n;
-        CHECK(txt != NULL, "%s: its symbol file inflates", name);
-        if (txt != NULL) {
-            check_rows(name, t); /* t->syms goes with the table */
-        }
+    } else if (!manifest_has(d, name, "file " ICO_LEGACY_SYMS)) {
+        /* a table of the code hashes alone (a release candidate's) */
+        CHECK(t->syms == NULL, "%s: no symbol file listed, none loaded", name);
     } else {
-        CHECK(0, "%s: its symbol file: %s", name, why);
+        CHECK(t->syms != NULL && t->syms_n > 0, "%s: its symbol file loads with the table", name);
+        if (t->syms != NULL) {
+            check_rows(name, t);
+        }
     }
     printf("state_legacy: %s: format 3 records, %zu code hashes, %zu apart under rules 2 and %d\n",
            name, t->n_hash, differ, ICO_CODE_HASH_RULES);
-    free(gz);
     ico_legacy_free(t);
 }
 
@@ -371,6 +370,7 @@ int main(int argc, char **argv)
     check_table3(&d, "v0.12.3-android", "v0.12.2-150-g78ab24a6c1");
     check_table3(&d, "v0.12.4-android", "v0.12.3-80-g9c8a8461a8");
     check_table3(&d, "v0.12.5-android", "v0.12.4-122-g0a361dc7f6");
+    check_table3(&d, "v0.12.6-android", "v0.12.5-64-g2601abb634");
     /* the merged strings (the load's literal rule): v0.12.2's table was built with its link
        map (one strings line, the release's <internal>:(.rodata.str1.1)); v0.12.1's was not */
     {
@@ -395,15 +395,69 @@ int main(int argc, char **argv)
         CHECK(n == 1 && lo[0] == 0x207cd0u && hi[0] == 0x207cd0u + 0x13ff93u,
               "v0.12.4-android: its merged strings 0x207cd0-0x347c63 (%d ranges: %s)", n,
               n < 0 ? why : "");
-        /* v0.12.5's, built with its map */
+        /* v0.12.5's, built with its map too */
         n = ico_legacy_strings(dir_read, &d, "v0.12.5-android", lo, hi, ICO_LEGACY_STRINGS_MAX, why,
                                sizeof why);
         CHECK(n == 1 && lo[0] == 0x20dca0u && hi[0] == 0x20dca0u + 0x144dc6u,
               "v0.12.5-android: its merged strings 0x20dca0-0x352a66 (%d ranges: %s)", n,
               n < 0 ? why : "");
+        /* v0.12.6's, built with its map */
+        n = ico_legacy_strings(dir_read, &d, "v0.12.6-android", lo, hi, ICO_LEGACY_STRINGS_MAX, why,
+                               sizeof why);
+        CHECK(n == 1 && lo[0] == 0x20f580u && hi[0] == 0x20f580u + 0x1450acu,
+              "v0.12.6-android: its merged strings 0x20f580-0x35462c (%d ranges: %s)", n,
+              n < 0 ? why : "");
         CHECK(ico_legacy_strings(dir_read, &d, "v0.12.1-android", lo, hi, ICO_LEGACY_STRINGS_MAX,
                                  why, sizeof why) == 0,
               "v0.12.1-android: no strings lines");
+    }
+    /* the compiler-private objects (the load's object rule): v0.12.6's table records its
+       488 .rodata..L objects, pac_MakePacket's two switch tables among them (the window at
+       0x408048 its first's), and in jumps.z its 67 functions' jump tables, file_LoadFile's
+       at 0x407a8c (the window at 0x407ac0 its second table's), merged in address order;
+       v0.12.5's, built before them, none: it still loads (above) */
+    {
+        IcoLegacyLocals l;
+        char why[200];
+        long n = ico_legacy_locals(dir_read, &d, "v0.12.6-android", &l, why, sizeof why);
+        size_t i, pac = 0, ordered = 1, jt = 0;
+
+        for (i = 0; n > 0 && i < l.n; i++) {
+            if (strcmp(l.row[i].key, "Packet.c:.rodata..Lswitch.table.pac_MakePacket") == 0) {
+                pac +=
+                    (l.row[i].off == 0x408048u && l.row[i].size == 24u && l.row[i].ordinal == 0u) ||
+                    (l.row[i].off == 0x408060u && l.row[i].size == 24u && l.row[i].ordinal == 1u);
+            }
+            jt += strcmp(l.row[i].key, "FileManager.c:.rodata.file_LoadFile") == 0 &&
+                  l.row[i].off == 0x407a8cu && l.row[i].size == 0x104u && l.row[i].ordinal == 0u;
+            if (i > 0) {
+                ordered &= l.row[i - 1].off + l.row[i - 1].size <= l.row[i].off;
+            }
+        }
+        CHECK(n == 488 + 67 && pac == 2 && jt == 1 && ordered,
+              "v0.12.6-android: 488 compiler-private objects and 67 jump tables in address order, "
+              "pac_MakePacket's two at 0x408048 and 0x408060, file_LoadFile's at 0x407a8c (%ld, "
+              "%zu, %zu: %s)",
+              n, pac, jt, n < 0 ? why : "");
+        ico_legacy_locals_free(&l);
+        CHECK(ico_legacy_locals(dir_read, &d, "v0.12.5-android", &l, why, sizeof why) == 0 &&
+                  l.n == 0,
+              "v0.12.5-android: no locals.z (a table built before them)");
+    }
+    {
+        /* a locals.z cut short: refused, named */
+        Dir cut = d;
+        IcoLegacyLocals l;
+        char why[200];
+
+        cut.cut = "v0.12.6-android/locals.z";
+        CHECK(ico_legacy_locals(dir_read, &cut, "v0.12.6-android", &l, why, sizeof why) == -1 &&
+                  strstr(why, "locals.z") != NULL && l.n == 0,
+              "a locals.z cut short: refused (%s)", why);
+        cut.cut = "v0.12.6-android/jumps.z";
+        CHECK(ico_legacy_locals(dir_read, &cut, "v0.12.6-android", &l, why, sizeof why) == -1 &&
+                  strstr(why, "jumps.z") != NULL && l.n == 0,
+              "a jumps.z cut short: refused (%s)", why);
     }
     /* no table: another platform's, an unknown commit, no index */
     CHECK(ico_legacy_find(dir_read, &d, "windows-x64", "v0.11.7-68-gaeb00e6100", found,

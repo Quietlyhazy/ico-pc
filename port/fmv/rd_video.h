@@ -59,10 +59,28 @@ typedef enum RdVideoFill {
    weaves cur's own rows exactly where the three pictures do not change).
    prev and next are the pictures shown before and after cur (cur itself
    at the stream's ends), all three w x h.  Placed, converted and presented
-   as rd_video_frame does, and counted with its presents. */
+   as rd_video_frame does, and counted with its presents.  Returns 0, -1
+   when it could not be shown, or with the late rule on (rd_video_set_late)
+   1 when it was left out: the field before is still being drawn. */
 int rd_video_field(const RdVideoPicture *prev, const RdVideoPicture *cur,
                    const RdVideoPicture *next, uint32_t w, uint32_t h, int field, int top_first,
                    RdVideoFill fill);
+/* Late fields (movie_pace.h): on, and with the window's render thread
+   running, rd_video_field hands the field over and returns at once (0),
+   or leaves it out (1) while the one handed over before has not been
+   presented; without the render thread it waits as before.  The picture of
+   a field that is drawn is the same either way.  The player sets it while
+   its rule says the device is late and clears it at the movie's end. */
+void rd_video_set_late(int on);
+/* The fields handed over and the fields left out since the program
+   started (either may be NULL). */
+void rd_video_late_counts(uint32_t *handed, uint32_t *left);
+/* The fields handed over whose work on the render thread has ended, since
+   the program started, and in *last_ns (may be NULL) the time the last of
+   them took there: the slot's wait, the record, the image's wait, the
+   submit and the present, as a waited field's time holds them.  One is in
+   flight at a time, so a caller that asks after each field sees each. */
+uint32_t rd_video_late_done(uint64_t *last_ns);
 /* The pictures rd_video_frame and rd_video_field put on screen since the
    program started, and in *failed (may be NULL) the ones they could not
    (no device, no swapchain image).  The window's 10 s statistics line and movie_proc's summary take
@@ -72,6 +90,14 @@ uint32_t rd_video_presents(uint32_t *failed);
 /* Shows the display area filled with one colour (mv_disp.c's dispClear;
    GS RGBA, alpha ignored). */
 int rd_video_clear(const uint8_t rgba[4]);
+/* The first use (rd_video.c warmVideo): a device makes a shader's code for
+   a state at the first draw through it (Mesa's llvmpipe took 5.7 to 8.1 s
+   for a film's first field while its shader cache was empty, the sound
+   running on), so a movie's first rd_video_clear draws the films' field
+   pass once, off screen, before the movie's clock starts.  1 once it is
+   drawn so for this device, 0 before and when it could not be (the film's
+   own first field then makes it, as before). */
+int rd_video_first_use(void);
 /* Releases the FMV's GPU objects; call before rd_shutdown (tests; the
    program leaves them to the device's teardown at exit). */
 void rd_video_shutdown(void);

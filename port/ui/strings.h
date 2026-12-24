@@ -293,6 +293,7 @@ typedef enum UiStrId {
     UI_STR_PAD_MISC4,
     UI_STR_PAD_MISC5,
     UI_STR_PAD_MISC6,
+    UI_STR_PAD_TOUCHPAD, /* the touchpad's click (PlayStation 4 and 5) */
     UI_STR_PAD_LSTICK_LEFT,
     UI_STR_PAD_LSTICK_RIGHT,
     UI_STR_PAD_LSTICK_UP,
@@ -580,12 +581,17 @@ typedef enum UiStrId {
     UI_STR_OPT_DUMP_MODELS,
     UI_STR_DUMP_MODELS_NOTE,
     /* the Main row "Save a picture for a bug report" (settings.h
-       ui_settings_set_frame_dump_handler), its note, and the popup its
-       press shows */
+       ui_settings_set_frame_dump_handler), its note, the popup its press
+       shows, the notice after F12's save, and the sentence for ChromeOS's
+       Files app.  The note and the two bodies have one %s, the dumps
+       folder's full path, on a line of its own (settings_dumps.c) */
     UI_STR_OPT_REPORT_PICTURE,
     UI_STR_REPORT_PICTURE_NOTE,
     UI_STR_REPORT_PICTURE_ARMED,
     UI_STR_REPORT_PICTURE_ARMED_BODY,
+    UI_STR_REPORT_PICTURE_SAVED,
+    UI_STR_REPORT_PICTURE_SAVED_BODY,
+    UI_STR_REPORT_PICTURE_HIDDEN,
 #if ICO_RC_TOOLS
     /* the rc builds' Main row "Share a bug report" (settings.h
        ui_settings_set_share_report_handler) and its note; not in a release */
@@ -703,6 +709,24 @@ typedef enum UiStrId {
     UI_STR_OPT_GRAPHICS_API,
     UI_STR_VAL_GRAPHICS_AUTOMATIC,
     UI_STR_GRAPHICS_API_NOTE,
+    /* Settings > Graphics > Graphics API: the words beside the renderer
+       when its device draws with the processor (issue 243) and the row's
+       note then, and the start's notice then (port/ui/soft_notice.h): its
+       title and its body for each cause */
+    UI_STR_VAL_GRAPHICS_SOFTWARE,
+    UI_STR_GRAPHICS_API_SOFT_NOTE,
+    UI_STR_SOFT_TITLE,
+    UI_STR_SOFT_GENERIC,
+    UI_STR_SOFT_NO_NODE,
+    UI_STR_SOFT_NO_GROUP,
+    UI_STR_SOFT_CHOSEN,
+    UI_STR_SOFT_NEXT,
+    UI_STR_SOFT_UNKNOWN,
+    /* Settings > Graphics > "Why is the game slow?" (shown while the
+       processor draws): the row, which shows that notice again, and its
+       note */
+    UI_STR_GRAPHICS_SOFT_WHY,
+    UI_STR_GRAPHICS_SOFT_WHY_NOTE,
     /* Settings > Graphics > Graphics card: the row and its note, and the
        popup when the card chosen did not start (two %s: that card, the one
        kept; the cards' names are not translated) */
@@ -1229,6 +1253,12 @@ typedef enum UiStrId {
        (port/audio/start_music.h) */
     UI_STR_OPT_START_MUSIC,
     UI_STR_START_MUSIC_NOTE,
+    /* issue 243: the note when two starts in a row ended while the
+       renderer was being made and this start uses the next Graphics API
+       (port/platform/start_guard.h): its title and its body (two %s: the
+       API passed over, the one used) */
+    UI_STR_START_GUARD_TITLE,
+    UI_STR_START_GUARD_BODY,
     UI_STR_COUNT
 } UiStrId;
 

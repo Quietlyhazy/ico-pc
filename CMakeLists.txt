@@ -27,6 +27,17 @@ endif()
 
 include(cmake/IcoFlags.cmake)
 
+# The Android library's file names read from the checkout's top (port/...,
+# tools/toolchain/deps/...) wherever the checkout lies: a full path in a
+# text (__FILE__ in an assert or a log line) would put the checkout's path
+# into the read-only data, whose layout the save states' package gate
+# judges against the newest release (port/state_legacy/README.md), so the
+# gate's verdict would hold for one checkout path alone.  The game's own
+# files keep their period names (the longer -fmacro-prefix-map below wins).
+if(ANDROID)
+    add_compile_options("-ffile-prefix-map=${CMAKE_SOURCE_DIR}/=")
+endif()
+
 # The Linux packages' glibc floor (port/platform/glibc_floor.h; the gate is
 # tools/check_elf_floor.py, run by tools/package_linux.sh on every shipped
 # ELF).  ICO_PACKAGE_GLIBC_FLOOR is a property of the PACKAGE build and of no other:
@@ -811,6 +822,7 @@ add_subdirectory(port/rhi)
 # (inside port/platform, read before port/rhi, the test was never made)
 if(TARGET ico_rhi_opengl AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT ANDROID)
     add_executable(gles_probe_test port/platform/test/gles_probe_test.c port/platform/gles_probe.c
+                   port/platform/gles_library.c
                                    port/platform/gl_switch_rule.c
                                    ${CMAKE_SOURCE_DIR}/port/rhi/gl/gl_es_needs.c)
     target_compile_options(gles_probe_test PRIVATE ${ICO_SEMANTIC_OPTIONS} ${ICO_PORT_WARNINGS})
@@ -837,6 +849,9 @@ add_subdirectory(port/ui) # runtime text, layout extension, popups, the menus
 # (port/net/CMakeLists.txt, port/ra/CMakeLists.txt)
 add_subdirectory(port/net)
 add_subdirectory(port/ra)
+# The diagnostic program for Linux (ico_pc_diagnose) and its tests, desktop
+# Linux only (port/diagnose/CMakeLists.txt; docs/port/DIAGNOSE.md)
+add_subdirectory(port/diagnose)
 
 # --- The window build: ico_pc on port/render --------------------------------
 if(TARGET ico_pc AND NOT ICO_HEADLESS)
@@ -861,6 +876,8 @@ if(TARGET ico_pc AND NOT ICO_HEADLESS)
     target_sources(ico_pc PRIVATE port/platform/window_host.c port/platform/window_switch.c
                                   port/platform/video_start.c
                                   port/platform/window_gles.c
+                                  port/platform/window_soft.c
+                                  port/platform/start_guard_host.c
                                   port/platform/window_gfx_restart.c
                                   port/platform/window_gles_probe.c
                                   port/platform/window_pictures.c port/platform/window_pump.c
@@ -873,6 +890,7 @@ if(TARGET ico_pc AND NOT ICO_HEADLESS)
                                   port/platform/window_pipe_finish.c
                                   port/platform/window_display_rate.c
                                   port/platform/window_settle.c
+                                  port/platform/window_place.c
                                   port/platform/window_present_fallback.c
                                   port/platform/window_stall.c
                                   port/platform/window_thermal.c
@@ -973,6 +991,17 @@ if(TARGET ico_pc AND NOT ICO_HEADLESS)
     if(UNIX AND NOT ANDROID AND NOT APPLE)
         # Extras > Add to the applications menu: Linux only in v0.11.0
         target_sources(ico_pc PRIVATE port/platform/desktop_entry.c)
+        # the graphics device's access at every Linux start (issue 243;
+        # gpu_access_linux.h, its body Linux only)
+        target_sources(ico_pc PRIVATE port/platform/gpu_access_linux.c)
+    endif()
+    # ChromeOS's Linux: the game's own way to the graphics chip
+    # (card_route.h).  The glue builds everywhere (stubs off a Linux
+    # desktop); the check child's code and its runner on Linux alone
+    target_sources(ico_pc PRIVATE port/platform/card_route_host.c)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT ANDROID)
+        target_sources(ico_pc PRIVATE port/platform/gfx_check.c port/platform/gfx_fill.c
+                                      port/diagnose/dg_child.c)
     endif()
     if(NOT ANDROID AND NOT APPLE)
         if(WIN32)

@@ -23,8 +23,8 @@ of the first rows says.
 
 | place | Vulkan | Direct3D 12 | OpenGL | OpenGL ES | Direct3D 11 |
 | --- | --- | --- | --- | --- | --- |
-| `rd__make_shader` (`port/render/rd_replay.c`) | the SPIR-V | the DXIL | the GLSL text (deflated; an entry without one is missing: `shader X has no GLSL build`) | the ESSL text (`glsl_es`; an entry without one is missing: `shader X has no OpenGL ES build`) | the embedded HLSL, compiled by the backend |
-| optional modules (`optionalBuilt`, `rd_replay.c`) and the start's count (`rd__shader_plan`) | every one the table has | every one the table has | only those with GLSL | only those with ESSL (the same set as OpenGL's, and the five local-read builds where the device has the local read: `rd_gles_plan`) | every one the table has |
+| `rd__make_shader` (`port/render/rd_gpu_init.c`) | the SPIR-V | the DXIL | the GLSL text (deflated; an entry without one is missing: `shader X has no GLSL build`) | the ESSL text (`glsl_es`; an entry without one is missing: `shader X has no OpenGL ES build`) | the embedded HLSL, compiled by the backend |
+| optional modules (`optionalBuilt`, `rd_gpu_init.c`) and the start's count (`rd__shader_plan`) | every one the table has | every one the table has | only those with GLSL | only those with ESSL (the same set as OpenGL's, and the five local-read builds where the device has the local read: `rd_gles_plan`) | every one the table has |
 | the main VU shader's flat outputs (`rd__vu_flat0_init`, `port/render/rd_vu_flat0.c`) | the provoking-corner build | the provoking-corner build | the provoking-corner build | the every-corner twins (the last vertex provokes) | the provoking-corner build |
 | `classOf` (`port/render/rd_profile.c`) | by vendor, tiler and MoltenVK | `PC_D3D12` | `PC_OPENGL` | as OpenGL | `PC_D3D11` |
 | `rd__blend_exact_name` (`port/render/rd_dst_read.c`) | `exact (interlock)` | `exact (rov)` | `exact (interlock)` | never (no interlock, no ROV) | `exact (rov)` |
@@ -211,23 +211,73 @@ says which.
 2. Automatic, the backend did not start (SDL refused the `SDL_WINDOW_VULKAN` window, as without a
    Vulkan loader, after `window: SDL_CreateWindow: <error>`; or `rd_init` failed after
    `window: no usable vulkan device ...`): the next backend the build links is tried, once each
-   (`window_fallback_backend`): Direct3D 12 first where it is linked (Windows: the tested one),
-   then OpenGL (`s_fallbackOrder`), and on a Linux desktop build OpenGL ES after those, once
-   (`ico_auto_last_resort`, `gl_switch_rule.c`: not for a renderer the player chose, not on
-   Windows, macOS or Android): Vulkan, OpenGL, OpenGL ES there, each tried only when the one
-   before did not start. Each step says why the one before was refused, from its note for the
+   (`window_fallback_backend`, the walk `ico_auto_walk_next` in `gl_switch_rule.c`): Direct3D
+   12 first where it is linked (Windows: the tested one), then OpenGL (`s_fallbackOrder`), and on
+   a Linux desktop build OpenGL ES after those, once (`ico_auto_last_resort`: not for a renderer
+   the player chose, not on Windows, macOS or Android): Vulkan, OpenGL, OpenGL ES there, each
+   tried only when the one before did not start. A first swapchain that cannot be made is a
+   Vulkan that did not start (`rhi_init` gives the device up: `rhi_vk: the window's first
+   swapchain (<w>x<h> pixels) could not be made; the device is given up`), so it goes on to
+   OpenGL as well (`gl_switch_rule_test`'s walk case). Each step says why the one before was refused, from its note for the
    failed-start box: `window: Automatic: Vulkan did not start (no Vulkan driver was found); trying
-   OpenGL next`, then `ico_pc: no <failed> device; using <next>`, the window destroyed and made
+   OpenGL next (so far 1 try that did not start, 0.21 s)`, then `ico_pc: no <failed> device; using <next>`, the window destroyed and made
    again with the flags that backend needs (`SDL_WINDOW_OPENGL` for OpenGL, the ES attributes for
    OpenGL ES), `window: Graphics API <next> (automatic, after <failed>)`, `rd_init` once more.
    When the last one does not start either: `window: Automatic: <failed> did not start (<why>);
-   nothing is left to try on this system`, and the start ends as any failed start does, the box
+   nothing is left to try on this system (<n> tries that did not start, <s> s)`, and the start ends as any failed start does, the box
    listing each renderer tried with its reason, in the order tried. An OpenGL ES that Automatic
    reached has no way back to Vulkan (`ico_gles_start_fallback`'s `chosen`): Vulkan was the
    first try. Options > Graphics then shows `Automatic (OpenGL ES)` (`ui__gfx_backend_text`: the
    renderer Automatic moved on to beside the word, on any platform), and no Apply. A backend this start
    already tried is skipped (`window_fallback_tried`): after a restart whose Direct3D 12 did not
    start and went on with Vulkan, a Vulkan that fails too goes on to OpenGL.
+   On a Linux desktop build Automatic also passes over a software renderer (issue 243: a
+   Chromebook whose Linux was not given the graphics chip took Mesa's llvmpipe Vulkan device, the
+   only one listed, and drew at 2 to 4 pictures a second). Each of its tries refuses a device that
+   draws with the processor (`rhi_soft_set_refused`, `ico_auto_refuse_software`): Vulkan's pick
+   when it is of type CPU and was picked by the automatic rule, not by `[video] adapter` or
+   `ICO_VK_DEVICE` (`rhi_adapter_refuse_software`), OpenGL's and OpenGL ES's context when its
+   `GL_RENDERER` names llvmpipe, softpipe, lavapipe or SwiftShader (`rhi_soft_name`,
+   `gl_device.c` `gl_software_ok`). The refusal is a start that did not happen: `rhi_vk: passed
+   over device <n> (<name>): a software renderer, the processor draws every picture; Automatic
+   tries the next graphics API for a graphics chip first` (`rhi_gl: passed over ...` for OpenGL),
+   the note for the failed-start box, and the walk goes on as above with the first refused one
+   remembered (`IcoAutoWalk.passed`). When every API was refused or did not start, the walk goes
+   back to the first refused one with software allowed (`IcoAutoWalk.final`), in two lines in the
+   order things happened: the last try's `window: Automatic: <API> did not start (<why>); no
+   graphics API is left to try for a graphics chip (so far 3 tries that did not start, <s> s)`,
+   then `window: Automatic: no graphics API found a graphics chip on this system; going back to
+   <name>, drawn by the processor (the search: 3 tries that did not start, <s> s, at every start
+   until a graphics API finds a graphics chip)`. So a software Vulkan with OpenGL on a chip runs OpenGL,
+   and a system where all three are software runs Vulkan as before, after three passed-over
+   tries. What a passed-over try makes, from the code (no device has timed it yet; the line
+   above is where a log gives the time, `ico_auto_walk_spent`, each try counted from its
+   window's making): Vulkan its window, instance, surface and device list, with no logical
+   device, swapchain or shader (`vkr_pick_device` refuses before `vkr_create_device`); OpenGL
+   and OpenGL ES each a window, one context and its `GL_RENDERER` string, with no shader
+   (`gl_check_version` refuses first). Those are the cheapest answers each API gives: OpenGL
+   names its renderer only through a context, and SDL makes a window of the API's own kind for
+   one, so the three tries cannot share a window. The outcome is not kept between starts: what
+   the notice asks the player to change (a group, a ChromeOS setting) changes the answer and
+   no file the game could key a kept answer on. The cost falls only on a system that ends on
+   the processor. A start with a renderer chosen never walks, and the window tests name theirs
+   (`backend=vulkan` in `backend_switch.cmake` and `gl_compile_hold.cmake`, held by
+   `gl_switch_rule_test`), so CI's lavapipe runs start on it at once. A machine whose
+   Vulkan device is a graphics chip does no added work (the refusal is one test on the pick). The
+   player's choice is never refused, and Windows (WARP, Basic Render Driver) is left as it was.
+   Options > Graphics > Apply to Automatic does not walk: it starts Vulkan as a switch does.
+
+   Whatever the start ended on, when its device draws with the processor
+   (`rhi_soft_note_device`, set by both backends at device creation), `window_soft.c` logs
+   `window: <backend> draws every picture with the processor (<device>, a software renderer: no
+   graphics chip in use; the game will be very slow); the cause on this system: <words>; notice
+   shown` and queues one popup for the run (`ui_popup_push_held`, 20 s, `soft_notice.c`): the
+   cause on a Linux desktop from `gpu_access_linux.c` ([PLATFORM.md](PLATFORM.md#graphics-device-access-on-linux)),
+   else a general sentence. Options > Graphics > Why is the game slow? shows that popup again
+   (`window_soft_again`, the Graphics host's `softNotice`). The Graphics API row then shows `Automatic (processor)` or
+   `<name> (processor)` with a note of its own (`ui__gfx_backend_text`, `ui__gfx_api_note`), and
+   the `ico_pc: summary:` line's GPU field gains `, drawn by the processor` and, on Linux,
+   `, graphics device access: <summary>`.
 3. A restart after a crash or a loss follows the start-up retry orders
    ([PLATFORM.md](PLATFORM.md#diagnostics)): their backend steps go between Vulkan and
    Direct3D 12 only; a run on OpenGL or Direct3D 11 takes the same-backend steps, and the
@@ -397,7 +447,21 @@ instead of `RHI_BACKEND_OPENGL`.
   - clip control: the replacement measured (`2z - w` written to `gl_Position.z` after each
     vertex main, `RHI_GL_ES_FALL_DEPTH_REMAP` of `gl_glsl.h`, depth then -1 to 1) moved 4 SCENE
     pixels and 1 DISPLAY pixel by one level in `rd_gles_ab`'s fixtures and failed `rd_fog`'s
-    1-LSB check on 2048 pixels, so it is not used and clip control stays hard.
+    1-LSB check on 2048 pixels, so it is not used and clip control stays hard. No rewrite of the
+    shaders can be exact, and the loss is in the vertex shader's output, before the driver: the
+    renderer's depth is the GS Z scaled into a float depth buffer (`gs_math.hlsli`
+    `gs_z_to_depth`, `GS_ZSCALE_32F`), the game's 3D depths near 2^-9, where a float steps 2^-32
+    (2 GS units). For a -1 to 1 range the same depth leaves the vertex shader as `2d - 1`, near
+    -1, where a float steps 2^-24: 2^-25 of depth, 128 times coarser (256 GS units, the tie the
+    comment at `gs_z_to_depth` records for depths near 1). OpenGL ES has no other way to the
+    range: `glDepthRangef` clamps to 0 to 1, so the point of -1 to 1 where floats are dense (0)
+    maps to the middle of the depth buffer, where a float steps 2^-24 as well. Writing the depth
+    from the pixel shaders is not the rasteriser's own interpolation and takes the early depth
+    test from every draw. The refusal line says so in plain words and names the way out
+    (`gl_es_needs.c`, the item's `why`; another Graphics API, Vulkan first). Issue 253's
+    handheld (Mali-G31, driver g29p1, OpenGL ES 3.2 with every other item) is refused for this
+    one item and plays on Vulkan; `rhi_gl_es_needs` holds its case, the line's words and the
+    128.
   - Tests: `rhi_gl_es_needs` (the classes), `shaders_glsl_es_table` (both rewrites over every ES
     text on the CPU), `shaders_glsl_es_noperspective`, `shaders_glsl_es_vertex_blocks0` and `2`,
     `shaders_glsl_es_fall_all` (OpenGL ES 3.1 with every replacement: each text compiled, the
@@ -568,7 +632,17 @@ instead of `RHI_BACKEND_OPENGL`.
   whose mean is under half the other's is kept for the run, else the unpack buffer, logged as
   `rhi_gl: texture uploads on OpenGL ES: from the upload buffer M ms, from client memory N ms a
   call (K of each, from present P): ... kept`. Both forms measured near 0.1 ms a call there, so
-  the form was not the wait.
+  the form was not the wait. A driver without `GL_EXT_buffer_storage` (the buffers keep copies in
+  memory, `GL_ES_FALL_BUFFER_COPIES`) takes part as well, the client memory being the buffer's
+  copy; and there one upload from the unpack buffer that takes over 5 ms (`gl_es_upload_waited`)
+  starts the measuring at once, logged as `rhi_gl: texture uploads on OpenGL ES: one from the
+  upload buffer took M ms at present P (a call that waits, over 5 ms), so the two forms are
+  measured from here, not from the 120th present`. Through Mesa's virgl in the project's replica
+  of ChromeOS's Linux (a Direct3D 12 host, RTX 3090) each upload from the unpack buffer was an
+  exchange with the other side: 8.8 ms a call in the measuring against 0.6 ms from client memory,
+  and before this the logo's 23 uploads a picture took 1566 ms, the game drawing 0.6 pictures a
+  second with the 120th present minutes away; with client memory kept the same scene ran at 33
+  to 38 pictures a second.
 - Uploads into a texture an unfinished picture reads (`gl_cmd.c` `gl_tex_rename`). On the Adreno
   640's title the render thread spent about 61 ms a picture in 3 uploads into game textures that
   an earlier picture still sampled, 20.4 ms each, against 0.036 ms for the other 14:
@@ -897,13 +971,15 @@ print the `ran` line, none skips): `rhi_gl_gl43_buffer_copies` (every RHI cell),
 
 The Linux x86-64 package runs in ChromeOS's Linux development environment: a Debian system in a
 virtual machine (crosvm), its windows through the Wayland proxy sommelier (X11 programs through
-Xwayland), its graphics through virtio-gpu and virglrenderer. Not run on a Chromebook by anyone;
-what follows is read from the platform's sources, each named.
+Xwayland), its graphics through virtio-gpu and virglrenderer. One player has run it (issue 243:
+an ASUS Chromebook CX15, a 2-core Celeron N4500, Debian 13 with Mesa 25.0.7): Linux had no
+graphics chip in use, so Vulkan's only device was llvmpipe and OpenGL's renderer too, at 2 to 4
+pictures a second at Original. The rest is read from the platform's sources, each named.
 
 | Need | What the environment offers | Source |
 |---|---|---|
 | glibc 2.35 or newer (`tools/package_linux.sh` `glibc_floor`, [BUILDING.md](../BUILDING.md#the-linux-packages-system-floor)) | Debian 13 (glibc 2.41) where Linux was first set up on ChromeOS 147 or later, which installs the container-less image built from `trixie`; an older container stays Debian 12 (2.36), which the packages load on, or Debian 11 (2.31), which they do not | [ChromeOS developer news](https://developers.google.com/chromeos/app-development/develop/news), `vm_tools/baguette_image/src/build.sh` in [platform2](https://chromium.googlesource.com/chromiumos/platform2/), [packages.debian.org](https://packages.debian.org/trixie/libc6) |
-| Vulkan, else OpenGL | No Vulkan documented for this environment (Venus is given to the virtual machine only under a board's `crosvm-vulkan` build flag; Google names the Steam-capable Chromebooks). Automatic goes on to OpenGL as on any Linux PC ([the order](#the-window-and-the-order-the-backends-are-tried-in)) | `vm_tools/concierge/termina_vm.cc` in platform2, [Venus on ChromeOS](https://chromeos.dev/en/posts/improving-vulkan-availability-with-venus) |
+| Vulkan, else OpenGL | No Vulkan on a graphics chip documented for this environment (Venus is given to the virtual machine only under a board's `crosvm-vulkan` build flag; Google names the Steam-capable Chromebooks), but Mesa's llvmpipe Vulkan device is installed (issue 243's logs). Automatic passes over it and tries OpenGL, then OpenGL ES, for a graphics chip ([the order](#the-window-and-the-order-the-backends-are-tried-in)) | `vm_tools/concierge/termina_vm.cc` in platform2, [Venus on ChromeOS](https://chromeos.dev/en/posts/improving-vulkan-availability-with-venus) |
 | OpenGL 4.3 core, or 4.2 with its extensions | The host renderer is OpenGL ES (crosvm's `gles` defaults to true; only the Steam environment turns it off), where virglrenderer raises the guest's GLSL level to 4.30 when the host has tessellation, geometry shaders, `gpu_shader5`, separate shader objects and compute, and never higher: OpenGL 4.3 core at most, OpenGL ES 3.2 | `vrend_fill_caps_glsl_version` in `src/vrend/vrend_renderer.c` of [virglrenderer](https://chromium.googlesource.com/chromiumos/third_party/virglrenderer/), `devices/src/virtio/gpu/parameters.rs` of [crosvm](https://chromium.googlesource.com/crosvm/crosvm/), `vm_tools/concierge/vm_builder.cc` in platform2 |
 | `GL_ARB_clip_control` | From the host's `GL_EXT_clip_control` | the `clip_control` row of virglrenderer's feature table |
 | `GL_ARB_buffer_storage` | From the host's `GL_EXT_buffer_storage`, only when the host can map the buffers into the guest (a Mesa Intel or AMD host, no external blobs, and a guest kernel with coherent blob resources); else absent: the CPU copies above | `VIRGL_CAP_ARB_BUFFER_STORAGE` in `vrend_renderer.c`, `PIPE_CAP_BUFFER_MAP_PERSISTENT_COHERENT` in Mesa's `src/gallium/drivers/virgl/virgl_screen.c` |
@@ -918,6 +994,31 @@ what follows is read from the platform's sources, each named.
 
 A Chromebook whose OpenGL the game refuses goes on with OpenGL ES by itself (Automatic's last
 resort on Linux, [the order](#the-window-and-the-order-the-backends-are-tried-in)).
+
+Two causes of a Linux with no graphics chip in use have been reported there, neither seen by
+the project on a device: no `/dev/dri` at all (the virtual machine was not given the GPU:
+`chrome://flags#crostini-gpu-support`, off by default in Chromium's `ash_features.cc`), and a
+`/dev/dri/renderD128` owned by group `render` that the user is not in (Chrome's user creation in
+`crostini_manager.cc` adds no such group; one report with the same Debian and Mesa as issue
+243's logs got the graphics chip with `sudo usermod -aG render $USER` and Linux started anew, which X11 needs
+since the X bridge looks for the device node only when Linux starts:
+`cros-sommelier/sommelier-x@.service`). From ChromeOS 147 the new container-less Linux lists
+graphics acceleration as not supported: it may still work but will not be fixed
+([ChromeOS developer news](https://developers.google.com/chromeos/app-development/develop/news)).
+`gpu_access_linux.c` tells these apart on every Linux start
+([PLATFORM.md](PLATFORM.md#graphics-device-access-on-linux)). For the first the start's notice
+gives the steps; for the second the game takes a way of its own to the device, with nothing asked
+of the player: a window bridge program of its own told to use the primary node, through which
+OpenGL and OpenGL ES draw unchanged, accepted by a start-up check and otherwise left alone
+([PLATFORM.md](PLATFORM.md#the-games-own-way-to-the-graphics-chip-on-chromeoss-linux)). With it
+in use Automatic starts on the API the check accepted (OpenGL ES first: ChromeOS's side of the
+virtual device is OpenGL ES; OpenGL when OpenGL ES's requirements are not met there). In Chromium's current source, `CrostiniManager::StartTerminaVm` asks for the
+GPU (`set_enable_gpu`) only when `kCrostiniGpuSupport` is on, the feature is
+`FEATURE_DISABLED_BY_DEFAULT`, and the current `login_manager/chrome_setup.cc` has no per-board
+override for `virtio_gpu` boards (a COS mirror's copy still shows one); with it on, concierge
+gives the container-less VM virgl and, on boards built with `vulkan` (dedede's Jasper Lake is),
+Venus (`vm_tools/concierge/termina_vm.cc`, `vm_builder.cc`). Both steps are the player's: the
+game runs no command for either cause.
 
 The Android package is `arm64-v8a` only and does not install on an x86-64 Chromebook; Google's
 guidance is that 64-bit ARM code is not translated on every Chromebook
@@ -952,6 +1053,10 @@ session whose Wayland display cannot be opened, then opened no window at all.
    the list below says what a Wayland desktop has yet to confirm. The order is set at SDL's
    default hint priority, which the environment outranks, and the hint is reset once SDL has read
    it, so it is never taken for a request by a later start.
+   On ChromeOS's Linux environment (`gpu_access_linux.c`'s ChromeOS marks: issue 243) the order is
+   `wayland,x11` instead ([below](#chromeos-wayland-first)). A start that ended while opening the
+   display moves the order for the next start ([PLATFORM_DIAGNOSTICS.md](PLATFORM_DIAGNOSTICS.md#starts-that-end-before-their-first-picture)):
+   both drivers tested in a process of their own after one end, the other driver first after two.
 3. When the start fails and a name was in force (the player's, or the order of 2), the request is
    dropped for the process (both variables unset in SDL's copy of the environment and in the
    process's own, the hint reset) and SDL's own choice is tried once.
@@ -1003,6 +1108,66 @@ request on X11, this one on Wayland. The troubleshooting guide tells such a play
 | The desktop entry's match (`desktop_entry.h`) | the window's `app_id` is the app id (`com.defnf.icopc`) | [APP_ICON.md](APP_ICON.md#the-applications-menu) |
 | gamescope (the Steam Deck's Game Mode) | gamescope gives its games an X server | unchanged: x86-64 starts on X11 there |
 
+### ChromeOS: Wayland first
+
+On ChromeOS's Linux environment the game asks SDL for `wayland,x11` (`start_guard.c`
+(`start_guard_base_order`); the line `window: video: ChromeOS: Wayland first (...)`), where every
+other Linux x86-64 system keeps `x11,wayland`. It asks for no right and changes no setting: the
+order is SDL's default-priority hint as in rule 2, which the player's `SDL_VIDEODRIVER` still
+outranks, and the died-start rule above still turns it either way.
+
+**Why.** Issue 243's three dud starts on a Chromebook (the first with `#crostini-gpu-support` on,
+the next two after the player restarted ChromeOS, the setting's state then not stated) end inside
+SDL's X11 start-up: the log stops
+after SDL's `SDL revision` line, where a healthy start of the same machine prints `window: video:
+SDL's x11 video driver ...` next. ChromeOS's own window bridge is a Wayland compositor: sommelier
+serves Wayland clients itself on `wayland-0` and runs Xwayland for X11 clients behind it, started
+with sommelier, not on a client's first connection
+([`sommelier.cc`](https://chromium.googlesource.com/chromiumos/platform2/+/HEAD/vm_tools/sommelier/sommelier.cc),
+`sl_spawn_xwayland`; [`sommelier-x@.service`](https://chromium.googlesource.com/chromiumos/containers/cros-container-guest-tools/+/HEAD/cros-sommelier/sommelier-x@.service)),
+and ChromeOS sets `XDG_SESSION_TYPE=wayland` for the session
+([`cros-garcon.service`](https://chromium.googlesource.com/chromiumos/containers/cros-container-guest-tools/+/HEAD/cros-garcon/cros-garcon.service),
+[`10-baguette-envs.sh`](https://chromium.googlesource.com/chromiumos/platform2/+/HEAD/vm_tools/baguette_image/src/data/etc/profile.d/10-baguette-envs.sh)).
+An X11 program has one more process in its path that can fail on its own: sommelier's
+`sl_handle_sigchld` exits on an Xwayland that ends with a status (systemd starts it again) but
+only forgets one that a signal ended, running on with no X server and no line. ChromeOS sets no
+`SDL_VIDEODRIVER` (none in cros-container-guest-tools or platform2's `vm_tools`), so SDL's
+choice and this build's order decide.
+
+**What a Wayland client gets there** (read in the sources; not run on a Chromebook):
+
+- sommelier offers `wl_drm` and, with `--enable-linux-dmabuf` (both of ChromeOS's sommelier units
+  pass it), `zwp_linux_dmabuf_v1` up to version 4, when the host compositor offers dmabuf;
+  `wl_drm` names the virtio-gpu render node it found by driver name (`virtgpu_channel.cc`
+  `open_virtgpu`, `compositor/sommelier-drm.cc`).
+- Mesa's EGL on Wayland takes the render node from dmabuf feedback (version 4) or `wl_drm`; with
+  neither, `eglInitialize` falls back to its software path presenting through `wl_shm`
+  ([`platform_wayland.c`](https://gitlab.freedesktop.org/mesa/mesa/-/blob/mesa-25.0.7/src/egl/drivers/dri2/platform_wayland.c)
+  `dri2_initialize_wayland_drm_extensions`; [`eglapi.c`](https://gitlab.freedesktop.org/mesa/mesa/-/blob/mesa-25.0.7/src/egl/main/eglapi.c)).
+  So virgl's OpenGL on Wayland draws with the graphics chip where sommelier offers those.
+- Mesa's Vulkan WSI binds only `zwp_linux_dmabuf_v1` (3 or later) for a hardware driver such as
+  Venus, and fails the surface without it; `wl_shm` is for the processor drivers (lavapipe)
+  ([`wsi_common_wayland.c`](https://gitlab.freedesktop.org/mesa/mesa/-/blob/mesa-25.0.7/src/vulkan/wsi/wsi_common_wayland.c)).
+- sommelier offers no `wp_presentation` and no `wp_fifo_manager_v1`; frame callbacks are passed
+  through. The FIFO wait the table above names stays the GPU hang limit's.
+
+**Where X11 first came from.** Rule 2's `x11,wayland` came with the build's Wayland driver (issue
+244, `video_start.c`): this build's window modes and pacing were checked on X11 and the Wayland
+path shipped unconfirmed (the table above). The ChromeOS exception is tied to ChromeOS's marks
+only; every other desktop keeps X11 first.
+
+**The harness.** The game ran on Wayland under a headless Weston 14.0.2 in a Debian 13 guest
+(Mesa 25.0.7, lavapipe and llvmpipe), started with `SDL_VIDEODRIVER=wayland,x11` (ChromeOS's
+order; the ChromeOS marks are files under `/` and cannot be faked without a switch in the code):
+Vulkan from the title into play through the opening scene (stage 41, then 3; 30 game frames a
+second), OpenGL the same (stage 45), Vulkan fullscreen at the output's 1664x939 with the
+advertisement film; each closed by SIGTERM as `the quit came from a signal`. Seen on Wayland: the
+OpenGL window's size read once as 1x1 right after the start (`rhi_gl: swapchain 1x1`, then `rd:
+output follows the swapchain 960x720 (was 1x1)`), no visible effect; SDL's `Unable to add inotify
+watch` warning, as on X11. Not run there (no input on a headless compositor): a Graphics API
+switch from the menu, a window resize by hand, the mute tap and text input. The test of the rule:
+`start_guard` ([TESTING_PROGRAMS.md](TESTING_PROGRAMS.md)).
+
 Tests: `video_start_test.c` (ctest `video_start_text`, `_env_old`, `_env_new`, `_hint`, `_asked_ok`,
 `_both_fail`, `_order`, `_order_retry`, `_order_yields`, `_window`; one process a case, on SDL's
 dummy driver, under a second together) and the box's text in `start_box`.
@@ -1029,7 +1194,13 @@ sentence of `ico_video_start_failure` (`No display could be opened (asked for: w
 available; then tried: wayland, x11: No available video device).`) and `The game found no desktop to
 show its window on. If SDL_VIDEODRIVER or SDL_VIDEO_DRIVER is set on your system, remove it and try
 again; the log says why.`, and the report's reason is `no display could be opened`
-([The video driver](#the-video-driver)).
+([The video driver](#the-video-driver)). On ChromeOS's Linux environment with `DISPLAY` or
+`WAYLAND_DISPLAY` set, a window system should be there, so the box names the step in place of
+`The game found no desktop ...` (`start_guard_no_display_step`, `start_guard_window_step`: what
+is known of ChromeOS's window service for Linux apps when it does not answer, `win_bridge.h`'s
+`WIN_BRIDGE_KNOWN`, with nothing to do inside Linux; also a log line `window: start: no
+video driver started: ...`). Before SDL's video start the game has asked that service itself
+and tried a bridge of its own ([PLATFORM_DIAGNOSTICS.md](PLATFORM_DIAGNOSTICS.md#chromeoss-window-service-asked-before-the-display-opens)).
 
 ## Tests
 

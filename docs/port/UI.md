@@ -26,11 +26,11 @@ draws, navigates, fades and sounds it; the port supplies the rows, their words a
 | `port/ui/settings_wrap.h`, `settings_wrap.c` | a menu note broken into lines (`ui__settings_wrap_text`: notes, popups, status lines) |
 | `port/ui/settings_language.h`, `settings_language.c` | Main > Language on every disc: its entries (the game's five or the disc's own language, then the community translations), value and step; the language names the Menu language row shares ([Community translations](#community-translations)) |
 | `port/ui/settings_step.h`, `settings_step.c` | holding Left or Right on the value rows (the tracker and the rows that repeat), L1/R1 on the Picture colour rows, the colour rows' field and step |
-| `port/ui/settings_audio.h`, `settings_audio.c` | the Audio page's gain rows (Music, Effects, Voice volume): each row's `[audio]` key and its category in the gains (`port/audio/mix_gain.h`) |
+| `port/ui/settings_audio.h`, `settings_audio.c` | the Audio page's gain rows (Music, Effects, Voice volume): each row's `[audio]` key and its category in the gains (`port/audio/mix_gain.h`); the start-up music's row (`[audio] start_music`) |
 | `port/ui/settings_variants.h`, `settings_variants.c` | the game variants rows' helpers: which options they are, their value text, the disc's note and whether a row shows on the disc ([Gameplay > Chains and Cutscenes](#gameplay--chains-and-cutscenes)) |
 | `port/ui/settings_states.h`, `settings_states.c` | the Save states page's host, cards' texts and pictures, actions on a slot with their second press, and the page shortcut's latch (`settings.c` builds, opens, leaves and ticks the page) |
 | `port/ui/settings_pause_rows.h`, `settings_pause_rows.c` | the pause menu's port rows' places (`ui__pause_geom`, End Game's data place), its Achievements row and where the page was opened from, the Achievements page's shortcut (`ui_settings_achievements_key`, its latch) and the shortcuts' blocked test (`ui_settings_shortcut_blocked`) ([Save states](#save-states): Pause rows) |
-| `port/ui/ui_list.h`, `ui_list.c` | the scrolling list pages (Achievements, Remap, Music) |
+| `port/ui/ui_list.h`, `ui_list.c` | the scrolling lists (Achievements, Remap, Music, the model viewer's two) and their window marks |
 | `port/ui/ui_hint.h`, `ui_hint.c` | a line of button prompts (glyphs and words) |
 | `port/ui/strings.h`, `strings.c`, `strings_{en,fr,de,it,es,ja,ko,zh}.c` | the UI strings, one table per language; the serial notes; the Japanese, Chinese and Korean line-break rules |
 | `port/ui/strings_ru_bobttz.c`, `strings_ru_cobra838.c`, `strings_pt_br.c` | the community translations' tables: Russian, by bob-ttz, Russian, by cobra838, and Brazilian Portuguese, by Igor Chagas (ichagas7) ([Community translations](#community-translations)) |
@@ -43,7 +43,7 @@ draws, navigates, fades and sounds it; the port supplies the rows, their words a
 | `port/ui/ui_internal.h` | font.c's and menu_font.c's internals shared with `ui_host.c` and the tests |
 | `port/ui/embed_font.cmake` | a font file as a C array at build time; the subsets' code points |
 | `port/ui/pad_glyphs.h`, `pad_glyphs.c`, `pad_glyphs.cmake` | the button pictures of other controllers: the SVG files embedded, read, rasterised and cached ([Button pictures](#button-pictures)) |
-| `port/assets/buttons/<set>/<button>.svg`, `CREDIT.txt` | the button pictures (thirteen sets, each the buttons its controller has a picture for: Xbox, Nintendo and Xbox One / Series eleven, Ouya and First Xbox ten, Dreamcast, Nintendo 64 and the Wii Classic Controller and Pro nine, the others two to seven) and their credit |
+| `port/assets/buttons/<set>/<button>.svg`, `CREDIT.txt` | the button pictures (eighteen sets, each the buttons its controller has a picture for: Xbox, Nintendo, Xbox One / Series, Amazon Luna, First Xbox and NVIDIA SHIELD eleven, Ouya ten, Dreamcast, Nintendo 64 and the Wii Classic Controller and Pro nine, PlayStation 4 / 5 one, the others two to seven) and their credit |
 | `port/assets/fonts/Arimo-Regular.ttf`, `OFL.txt` | the font and its licence |
 | `port/assets/fonts/NotoSansJP-Regular-subset.ttf`, `NotoSansJP-OFL.txt` | the second font (the characters Arimo lacks) and its licence |
 | `tools/subset_font_arimo.py` | makes and checks Arimo's subset |
@@ -53,6 +53,8 @@ draws, navigates, fades and sounds it; the port supplies the rows, their words a
 | `port/assets/fonts/NotoSansTC-Regular-subset.ttf`, `NotoSansTC-OFL.txt` | the fourth font (the Chinese table's ideographs) and its licence |
 | `tools/subset_font_zh.py` | makes and checks the fourth font's subset |
 | `port/ui/popup.h`, `popup.c` | the notification popups |
+| `port/ui/settings_dumps.h`, `settings_dumps.c` | the bug-report dumps folder by its full path: the row's note and popup, the notice after F12 (issue 258) |
+| `port/ui/soft_notice.h`, `soft_notice.c` | the words of the start's notice that the processor draws every picture, by cause (issue 243) |
 | `port/ui/touch_ui.h`, `touch_ui.c` | the touch overlay's drawing |
 | `port/ui/ui_fps.h`, `ui_fps.c`, `ui_fps_text.c` | the Frame rate counter: its text on the top layer in its two forms and the calls that feed its number (`port/platform/fps_counter.h`) |
 | `port/ui/ui_mouse.h`, `ui_mouse.c`, `ui_mouse_geom.h`, `ui_mouse_geom.c` | the mouse pointer in menus: the glue and the arithmetic |
@@ -75,7 +77,7 @@ rectangle, its box on screen, its item links); on the Japanese disc `texLayout[7
 rows 66..79 sit inside every stage's layout range, whose textures the game initialises at each
 stage load, so a port row there would be looked up as a texture file. The port therefore extends
 both tables past their ends: layouts `80 ..` and properties `436 ..`, up to
-`LT_EXT_MAX_LAYOUTS` (40) and `LT_EXT_MAX_PROPERTIES` (1024) (`port/ui/layout_ext.h`, header
+`LT_EXT_MAX_LAYOUTS` (40) and `LT_EXT_MAX_PROPERTIES` (1280) (`port/ui/layout_ext.h`, header
 comment). `layout_texture.c` reads both tables through `LT_LAYOUT(i)` and `LT_PROP(i)`, which are
 `lt_ext_layout(i)` and `lt_ext_prop(i)`: the game's row below its count, the port's above it, and
 a zeroed scratch row for an index in neither, never memory outside the tables
@@ -217,10 +219,10 @@ tables in step and within the `MAX_ROWS` (22, 23 in an rc build) budget of a pag
 | Display | Preset, Resolution, Aspect, Window mode, Vsync, Frame rate, Frame rate counter (`UI_OPT_SHOW_FPS`, `[video] show_fps`, Off or On), Video mode, Back |
 | Picture | Anti-aliasing, Downsampling (`UI_OPT_DOWNSAMPLE`, `[video] downsample`, Off or To original size), Upscaling (`UI_OPT_UPSCALE`, `[video] upscaling`, Off, FSR 1.0 or FSR 3.1; the stepper skips FSR 3.1 unless `rd_upscale_temporal_supported()` (`ui_settings_set_temporal_query` in tests), and a saved one the device cannot run reads "FSR 3.1 (off: not available)" and is never rewritten), Upscaling quality (`UI_OPT_UPSCALE_QUALITY`, `[video] upscaling_quality`, Native AA / Quality / Balanced / Performance, shown while FSR 3.1 is offered and chosen) and Sharpness (`UI_OPT_UPSCALE_SHARPNESS`, `[video] upscaling_sharpness`, 0..100 in tens, default 80, held at both ends, shown while Upscaling is FSR 1.0 or a runnable FSR 3.1; one note under the three; the Anti-aliasing value says "(off: FSR 3.1)" while FSR 3.1 runs), Full height, Full height, Filtering, Full pixel, Brightness (pause menu only), CRT filter, CRT strength, Gamma, Picture brightness, Contrast, Saturation (`UI_OPT_TONE_GAMMA`..`UI_OPT_TONE_SATURATION`, `[video] gamma`, `brightness`, `contrast`, `saturation`: 1..100, 50 the game's picture, 1 a press (issue 194), Square puts 50 back, one shared note, 18 rows in all), Texture pack, Model pack (title only), Back |
 | Effects | the six game effects (Glow between frames, `UI_OPT_EFFECT_GLOW_SMOOTH`, Original or Smooth right after Glow, `[video] effect_glow_mode`, greyed by `glowSmoothLocked` at Frame rate Original or with Glow off, its note `UI_STR_EFFECT_GLOW_SMOOTH_NOTE` swapped for `UI_STR_EFFECT_GLOW_SMOOTH_LOCKED` while greyed; Motion blur Off, Original or Smooth, `UI_OPT_EFFECT_MOTION_BLUR`, stepped round with `stepIndex` and its note `UI_STR_EFFECT_MOTION_BLUR_NOTE`; Motion blur strength right after it, `UI_OPT_EFFECT_MOTION_BLUR_STRENGTH`, 10..100 % in tens held at both ends, `[video] effect_motion_blur_strength`, hidden by `optShown` while Motion blur is Off, its note `UI_STR_EFFECT_MOTION_BLUR_STRENGTH_NOTE`) with Fog, Cinematic bars last, Back (no Water reflections row: the reflections take the scene's scale always, `[video] effect_water_sharp` is retired) |
-| Graphics | Graphics API (`UI_OPT_GRAPHICS_API`, shown with two or more renderer names: Automatic, then each name `ui_settings_set_backend_names` was given as Vulkan, OpenGL, Direct3D 12 or Direct3D 11; the shown value and the step base are the config's `video.backend`, an unlinked value shows as written and steps from Automatic; a step writes `video.backend` ("" for Automatic) and sets `s_dirtyConfig`, so the file is written on leaving; the note `UI_STR_GRAPHICS_API_NOTE` says Apply switches now and the choice is otherwise used from the next start), Graphics card (`UI_OPT_GRAPHICS_ADAPTER`, shown with two or more card names: Automatic (`UI_STR_VAL_GRAPHICS_AUTOMATIC`), then each name `ui_settings_set_adapter_names` was given, untranslated and cut to the value box by `gpuFit`; the config's `video.adapter`, a name the list lacks shows as written and steps from Automatic; a step writes it ("" for Automatic) with the line `settings: Graphics card set to <name|automatic> (used from the next start)`; note `UI_STR_GRAPHICS_ADAPTER_NOTE`), Apply (`UI_OPT_GRAPHICS_APPLY`, shown while a `UiGraphicsHost` is set, no switch under way and either the Graphics API value, Automatic counting as the host's `automatic()` (the backend Automatic started this run) or else `vulkan`, is a linked name that is not the host's `running()`, or the Graphics card value, Automatic counting as the card the names marked automatic, is a listed card that is not the host's `runningAdapter()`; note `UI_STR_GRAPHICS_APPLY_NOTE`), Keep and Revert (`UI_OPT_GRAPHICS_KEEP`, `UI_OPT_GRAPHICS_REVERT`, shown only in the countdown, which hides Graphics API, Graphics card and Back), Back (the link and the page with two or more renderer names or two or more card names) |
+| Graphics | Graphics API (`UI_OPT_GRAPHICS_API`, shown with two or more renderer names: Automatic, then each name `ui_settings_set_backend_names` was given as Vulkan, OpenGL, Direct3D 12 or Direct3D 11; the shown value and the step base are the config's `video.backend`, an unlinked value shows as written and steps from Automatic; a step writes `video.backend` ("" for Automatic) and sets `s_dirtyConfig`, so the file is written on leaving; the note `UI_STR_GRAPHICS_API_NOTE` says Apply switches now and the choice is otherwise used from the next start), Graphics card (`UI_OPT_GRAPHICS_ADAPTER`, shown with two or more card names: Automatic (`UI_STR_VAL_GRAPHICS_AUTOMATIC`), then each name `ui_settings_set_adapter_names` was given, untranslated and cut to the value box by `gpuFit`; the config's `video.adapter`, a name the list lacks shows as written and steps from Automatic; a step writes it ("" for Automatic) with the line `settings: Graphics card set to <name|automatic> (used from the next start)`; note `UI_STR_GRAPHICS_ADAPTER_NOTE`), Apply (`UI_OPT_GRAPHICS_APPLY`, shown while a `UiGraphicsHost` is set, no switch under way and either the Graphics API value, Automatic counting as the host's `automatic()` (the backend Automatic started this run) or else `vulkan`, is a linked name that is not the host's `running()`, or the Graphics card value, Automatic counting as the card the names marked automatic, is a listed card that is not the host's `runningAdapter()`; note `UI_STR_GRAPHICS_APPLY_NOTE`), Keep and Revert (`UI_OPT_GRAPHICS_KEEP`, `UI_OPT_GRAPHICS_REVERT`, shown only in the countdown, which hides Graphics API, Graphics card and Back), Why is the game slow? (`UI_OPT_GRAPHICS_SOFT_WHY`, between Graphics card and Apply, issue 243: shown while the host's `software()` is 1, its `softNotice` is set and nothing is under way, `ui__gfx_soft_why_shown`; Cross, a click or a tap calls `softNotice()`, which shows the start's notice again, `gfxProc`, `ui__gfx_soft_why`, with the line `settings: Why is the game slow?: the start's notice asked for again`; writes nothing; note `UI_STR_GRAPHICS_SOFT_WHY_NOTE`), Back (the link and the page with two or more renderer names, two or more card names, or the Why is the game slow? row) |
 | Graphics driver | Driver, Add a driver, Add from the drivers folder (`UI_OPT_GPU_ADD_FILE`, stepped over `fileName(i)`, shown while `fileCount()` is above 0, Cross calls `installFileBegin`), Remove this driver, Back (Android) |
-| Developer | Developer mode, Dump textures, Dump models, Debug menu (`UI_OPT_VAR_DEBUG_MENU`, a press row; the dump rows and Debug menu only with Developer mode on, Debug menu not on the June 2001 demo), Free movement (`UI_OPT_FREE_MOVEMENT`, [developer] free_movement, with Developer mode on, every disc), Back |
-| Audio | Volume, Music, Effects, Voice, Output, Device, Back |
+| Developer | Developer mode, Dump textures, Dump models, Debug menu (`UI_OPT_VAR_DEBUG_MENU`, a press row; the dump rows and Debug menu only with Developer mode on), Free movement (`UI_OPT_FREE_MOVEMENT`, [developer] free_movement, with Developer mode on, every disc), Back |
+| Audio | Volume, Music, Effects, Voice, Output, Device, Music while the game prepares, Back; a note under Music while the game prepares. Volume (`[audio] volume`, the Master volume) and Music are also the start-up music's volumes ([AUDIO.md](AUDIO.md#the-start-up-screens-music)) |
 | Controls | Remap (a list: the pad rows, the Shortcuts heading and its four rows, Ask Yorda for a hint last on the discs with hints: `REMAP_HINTS` in `settings.c`, `ui__remap_items` in `settings_remap.c`), Button configuration, Vibration, Light bar (`UI_OPT_LIGHT_BAR`, `[input] light_bar`, Off / On, shown only while a pad with an RGB light is connected: `ui_settings_set_light_query`, which the window build serves with `ico_input_sdl_light_present`, kept in `settings_light.c`; title and pause, every device; note `UI_STR_LIGHT_BAR_NOTE`),Button pictures (`[input] button_pictures`, every disc, title and pause), Trigger stages (`[input] trigger_stages`, Off / On, every disc, title and pause, only while a controller with an analog trigger is connected: [Trigger stages](#trigger-stages)), Hold type, Zoom type (`[gameplay] zoom_type`, every disc, title and pause), Camera reset (`[gameplay] camera_reset`, every disc, title and pause), Look at Yorda (`[gameplay] yorda_look`, Off / Hold / Toggle, every disc, title and pause), Stick fix, Invert camera left/right and up/down (`UI_OPT_CAMERA_INVERT_X`, `UI_OPT_CAMERA_INVERT_Y`, `[input] camera_invert_x` and `camera_invert_y`, Off / On, every camera input: controller, touch, mouse and keys, every disc and device, phones without a controller included, title and pause, one note `UI_STR_CAMERA_INVERT_NOTE` under each; no Invert mouse up/down row, its `mouse_invert_y` read as `camera_invert_y`), the mouse camera's five rows (not on Android), Circle back, Keyboard for player 2 (`[input] keyboard_p2`, Off / On, every disc, title and pause), Touch screen (a link, with a touch screen only), Back |
 | Touch screen (`UI_PAGE_TOUCH`) | Touch controls, Touch size, Touch opacity, Edit layout (`UI_OPT_TOUCH_EDIT`), Snap to grid, Grid size, Reset layout, Reset all layouts, Back |
 | Edit layout (`UI_PAGE_TOUCH_LAYOUT`) | no shown rows: the editor's own screen ([The touch layout editor](#the-touch-layout-editor)) |
@@ -245,6 +247,9 @@ tables in step and within the `MAX_ROWS` (22, 23 in an rc build) budget of a pag
 for a bug report in 3 s` and shows the popup `UI_STR_REPORT_PICTURE_ARMED` ("Picture in 3
 seconds") with `UI_STR_REPORT_PICTURE_ARMED_BODY`; its note is `UI_STR_REPORT_PICTURE_NOTE`
 (`port/ui/settings.c` (`reportPicture`, `optShown`)).
+
+Its note, its popup and the notice after F12 show the dumps folder's full path
+(`port/ui/settings_dumps.c`, [PLATFORM_DIAGNOSTICS.md](PLATFORM_DIAGNOSTICS.md#the-dumps-folders-path-on-the-screen)).
 
 **Share a bug report** (`UI_OPT_SHARE_REPORT`) exists in an rc build alone: the option, its two
 strings (`UI_STR_OPT_SHARE_REPORT`, `UI_STR_SHARE_REPORT_NOTE`, all seven tables), the table
@@ -281,6 +286,18 @@ Adreno GPU (`port/ui/settings.c` (`optShown`, `isGameOpt`, `isExtrasOpt`)). `lay
 hidden rows, links the shown ones in a loop and places them in the window.
 
 ### The window
+
+A note row (`NOTE_Y` 196, 30 y units high, the notes' size 19) holds two lines above the screen's
+last line (225): a third line's baseline is on line 228. Every page's note is worded to take at
+most two lines at 580 wide in every language on every disc, with the disc's lettering in force
+(ctest `settings_states` and its disc runs: `testPageNotesFit` for the pages' own notes,
+`testLiveNotesFit` for those a page writes at run time). One note is longer in every language, the
+Graphics driver page's after a loss on the phone's own driver, which names the drivers folder's
+path: a shown note of more than two lines stands as many lines higher as it has past two
+(`settings.c` `noteRoom`), down to the end of the page's rows, so its last line ends where a
+two-line note's does (ctest `settings_adapter` and its disc runs,
+`testDriverLossNote`); a note its page has no room for is
+logged, `settings: page P note of N lines has room for M (rows to line L): "text" (n)`.
 
 Every Options page places its shown rows in one window: one row a slot, `UI_SETTINGS_WIN_PITCH`
 (17) field lines apart from line `UI_SETTINGS_WIN_Y0` (36), at most `UI_SETTINGS_WIN_SLOTS` (9)
@@ -689,9 +706,9 @@ Korean is written with spaces between its words and breaks at them as Latin text
 (`ui_hangul_char`: the jamo, the compatibility and extended jamo, the syllables) is not a wide
 character, so `ui_break_before` gives no place between two Hangul characters. A Korean word alone
 wider than the line breaks between two of its syllables, the only place the wrappers break inside
-a word (`wrapText`'s and `wrapWide`'s `lastInWord`); a popup body, whose Latin lines are kept as
-written, breaks at a space after a Hangul character, the space becoming the line break
-(`port/ui/popup.c` (`wrapWide`)). The achievements' popup wrap counts a Hangul character two
+a word (`wrapText`'s and `wrapWide`'s `lastInWord`); a popup's text breaks at a space after a
+Hangul character, the space becoming the line break (`port/ui/popup.c` (`wrapWide`)), and its
+Latin lines are kept as written unless one is wider than the panel ([Popups](#popups)). The achievements' popup wrap counts a Hangul character two
 columns, as a wide one (`port/game/achievements.c` (`columns`)). `strings_complete` holds the
 rules; `ui_test` holds a Korean popup body and a 40-syllable word to the panel's width.
 
@@ -704,8 +721,8 @@ port's rows for the same settings use the same words, and every "back" a button 
 is もどる. Otherwise it is a console menu's register: nouns for rows, the katakana loanwords
 Japanese games use, the sticks as 左スティック and 右スティック, the PlayStation buttons as
 ○ボタン, ×ボタン, □ボタン and △ボタン in sentences and the bare marks on buttons and prompts,
-and full-width brackets with no space before them. A popup title is one line, so the titles are
-short. The disc's save screen names no places (it shows the stage number), so the area names
+and full-width brackets with no space before them. A popup title is best one line, so the titles
+are short. The disc's save screen names no places (it shows the stage number), so the area names
 (`UI_STR_MT_LOC_*`) are the port's own.
 
 The Korean table (`strings_ko.c`) does the same with the Korean disc's sheets, which are lettered
@@ -1009,7 +1026,11 @@ everywhere, wider and taller than the plain letters) and the first start's lines
 The European sheets' lettering is Arimo's as it is (em 1, width 1, `UI_MENU_BOLD_X`/`Y`); the
 Japanese and Korean discs' is thinner than Noto Sans JP and KR at the menus' em and set
 proportionally: each glyph advances by its outline's width plus a gap in texels
-(`ui__sheet_set_kana_gap`). The port's text over those sheets takes a per-sheet geometry, the em
+(`ui__sheet_set_kana_gap`). The gap of a geometry is the number of texels at the menus' size
+(`UI_MENU_TEXT_SIZE`, the size the geometries are fitted at); a text of another size has it in
+proportion (`menu_font.c` `geoGap`), so the letters stand as far apart for their size at every
+size (ctest `menu_text`, `testGapFollowsSize`). As a fixed number of texels the Asian disc's 10
+is a third of a letter at the notes' size, and the notes there run to a third line. The port's text over those sheets takes a per-sheet geometry, the em
 over the one asked for, the width over `UI_SHEET_WIDTH`, the gap and the weight
 (`port/ui/menu_font.c` (`sheetGeo`, `JA_GEO_*`, `JA_TITLE_GEO_*`, `KO_GEO_*`)). The Japanese
 title sheet spaces its words apart more than the others, so the Japanese disc has two
@@ -1241,18 +1262,26 @@ picture for:
 | Sideways Joy-Con (`joycon`) | the faces (four dots, the place's dot lit), L1 SL, R1 SR, L3 the stick button |
 | Ouya (`ouya`) | the faces (O south, A east, U west, Y north); L1 .. R3 the Xbox set's LB, RB, LT, RT, LS and RS files (the same layout) |
 | Dreamcast (`dreamcast`) | the faces (A south, B east, X west, Y north), L1 C, R1 Z, L2 and R2 the L and R letters (the Nintendo set's L1 and R1 files), Select D; no stick buttons |
-| First Xbox (`first_xbox`) | all ten: the Xbox faces, L1 White, R1 Black, the Xbox LT, RT, LS and RS |
+| First Xbox (`first_xbox`) | all eleven: the Xbox faces, L1 White, R1 Black, the Xbox LT, RT, LS and RS, Select the first Xbox controller's Back |
 | PSP/Vita (`psp_vita`) | L1 and R1 (the shoulder L and R) |
 | Wii Remote + Nunchuk (`wii_remote`) | the faces (A south, B east, 1 west, 2 north), L1 the Nunchuk C, L2 the Nunchuk Z, Select the Minus |
 | Wii Classic Controller Pro (`wii_classic_pro`) | the eight and Select (the Minus), no stick buttons: the Wii Classic Controller's files with the plain L and R on L1 and R1 (its shoulders are all digital); SDL reports both controllers alike, so this set is chosen by hand |
 | Nintendo 64 (`n64`) | the eight and Select, no stick buttons: A south, C-Down east, B west, C-Left north, L1 Z, R1 R, L2 C-Up, R2 C-Right, Select L (R and L the Nintendo set's R1 and L1 files); chosen by hand (SDL has no Nintendo 64 gamepad type) |
 | Xbox One / Series (`xbox_one`) | all eleven: the Xbox set's ten files, Select the View; chosen by hand (Auto shows the Xbox set for every Xbox pad) |
+| Stadia (`stadia`) | the faces (A south, B east, X west, Y north: the Nintendo set's white A, B, X and Y files, `nintendo/circle.svg`, `cross.svg`, `triangle.svg` and `square.svg`), Select Options; Auto's for the Stadia controller by its ids (`18d1:9400`) |
+| Amazon Luna (`luna`) | all eleven: the Xbox set's ten files, Select the action button; Auto's for the Luna controller by its ids (`1949:0419` over USB, `0171:0419` over Bluetooth, `1949:041a`) |
+| Amazon Fire (`fire`) | the faces (A south: `nintendo/circle.svg`; B east blue, X west red, Y north green, the Dreamcast letters' outlines), Select Back; chosen by hand (no id of the Fire TV game controller is known to SDL) |
+| PlayStation 4 / 5 (`ps4`) | Select the touchpad alone (the other ten are the disc's own); Auto's for SDL's PS4 and PS5 gamepad types while the touchpad is one of Select's controller sources in the bindings in force (`settings_pads.c` `touchpadIsSelect`; a kept `select = "back"` gets the PlayStation set, logged in the set's line); a PS3 pad keeps the PlayStation set |
+| NVIDIA SHIELD (`shield`) | all eleven: the Xbox set's ten files, Select the SHIELD controller's Back (a return arrow and the word); Auto's for the SHIELD controller by its ids (`0955:7210`, `0955:7214`, `0955:b400`) |
 
 The places follow SDL's gamepad positions for that controller, corrected by the contributor
 on 12 December 2026 (issue 187: the Wii Classic Controller's pressed L and R and the Pro set, the
 Dreamcast's C, Z, L, R and D, the Ouya's Xbox layout); the Select pictures (the Minus, the Xbox
 Back and View) are the contributor's of 14 December 2026, the Nintendo 64 set and its layout of
-17 December 2026. The sideways Joy-Con set has no Select file: it serves the right Joy-Con too,
+17 December 2026, the Stadia, Amazon Luna, Amazon Fire and PlayStation 4 / 5 files of 18 and 19
+December 2026 (the places the owner chose: the Stadia and Fire faces reuse the Nintendo white
+letters, the Luna set the Xbox files), the NVIDIA SHIELD Back and the first Xbox Back of 20
+December 2026 (the SHIELD set the Xbox files, as the contributor said). The sideways Joy-Con set has no Select file: it serves the right Joy-Con too,
 which has no Minus. A button a set has no file for
 shows what the PlayStation set shows there: the disc's picture for the eight (the PSP/Vita faces,
 the GameCube's L1), the word for L3, R3 and Select; `tools/check_button_pictures_allow.txt` gives
@@ -1262,7 +1291,8 @@ pieces 8 and 9 (`PAD_GLYPHS_L3`, `PAD_GLYPHS_R3`) and Select piece 10 (`PAD_GLYP
 `PAD_GLYPHS_REQUIRED` ones that share `LtExtGlyph`'s numbers; the disc has no picture for them,
 so the PlayStation set keeps the words, and `layout_ext.c` maps only the eight (its 8 and 9 are
 the menu arrows). The three share the atlas's third row; the stick presses share one group fit
-and Select has its own (`groupFit`: the Back and View are about four times as wide as tall, and
+and Select has its own (`groupFit`: the Back and View are about four times as wide as tall, the
+Stadia Options about six, and
 in the stick presses' group they would draw the Xbox LS and RS at under half their size). `pad_glyphs_has(glyph)` says whether the set in force has a picture, and is 0
 for a piece `pad_glyphs_set_absent` marks: `settings_pads.c` marks L1 and R1 while Auto shows the
 Sideways Joy-Con set for a single Joy-Con whose SDL mapping has no left and right shoulder buttons
@@ -1324,7 +1354,8 @@ no list embeds, fails;
 missing.
 
 **The reader.** A file may hold exactly what the contributed files use, and anything else refuses
-the piece: an `<?xml?>` line and comments; one root `<svg>` with a `viewBox` (required; `version`,
+the piece: an `<?xml?>` line and comments; one root `<svg>` with a `viewBox` (required, each side
+1 to 1000 and at most six times the other, `PG_MAX_ASPECT`: the Stadia Options is 142 x 24; `version`,
 `xmlns`, `width`, `height`, `id`); `<g>` with an `id` only (no `transform`); one `<style>` with one
 to six rules (`PG_MAX_RULES`) `.<class> { ... }` of `fill` (`#rgb`, `#rrggbb`, `none` or
 `url(#<id>)`), `stroke` (`#rgb`, `#rrggbb` or `none`), `stroke-width`, `stroke-miterlimit`,
@@ -1332,16 +1363,21 @@ to six rules (`PG_MAX_RULES`) `.<class> { ... }` of `fill` (`#rgb`, `#rrggbb`, `
 alone); and one to eight `<path>`s
 (`PG_MAX_LAYERS`: `id`, `class` naming a rule, a rule may be named by several paths and each rule
 by at least one, `d`, `fill-rule` `nonzero` or `evenodd`) whose data uses `M L H V Q C Z` in their
-absolute and relative forms with implicit repeats, every subpath closed except on a path with a
-stroke and no fill (the Ouya's A, U and Y are open strokes). A `fill: url(#<id>)` names the one
-gradient a file may have: `<defs>` (no attributes, a child of the root) holding one
-`<radialGradient>` (`id`; `cx`, `cy` and `r` over 0, required; `gradientUnits="userSpaceOnUse"`,
-required; `gradientTransform` of exactly one `matrix(a,b,c,d,e,f)` that can be inverted,
-optional) holding 2 to 4 `<stop>`s (`offset` a number from 0 to 1, never below the one before;
-`stop-color` `#rgb` or `#rrggbb`). Another element (a `linearGradient`, a `circle`), attribute,
+absolute and relative forms with implicit repeats; a subpath may be left open (the Ouya's A, U and
+Y are open strokes, the Amazon Fire Back's arrow open filled subpaths): its fill is closed back to
+its start, as SVG fills it, and its stroke keeps its two ends with their caps. A `fill:
+url(#<id>)` names the one gradient a file may have: `<defs>` (no attributes, a child of the root)
+holding one `<radialGradient>` (`id`; `cx`, `cy` and `r` over 0, required) or one
+`<linearGradient>` (`id`; `x2` required, its default being a percentage; `x1`, `y1`, `y2` 0 when
+left out; a vector of some length: the PlayStation 4 / 5 touchpad), either with
+`gradientUnits="userSpaceOnUse"`, required, and `gradientTransform` of exactly one
+`matrix(a,b,c,d,e,f)` that can be inverted, optional, holding 2 to 4 `<stop>`s (`offset` a number
+from 0 to 1, never below the one before; `stop-color` `#rgb` or `#rrggbb`); a linear gradient's
+colour at a point is its projection on the vector, clamped to the two ends. Another element (a
+`circle`), a percentage, a radial attribute on the linear gradient or the other way round, attribute,
 property or path command (`opacity` among them), a `stroke-linejoin` other than `miter` (the
 join the reader draws, SVG's default), `objectBoundingBox` units, a ninth path or seventh rule, a path
-without a rule when there are several, an open subpath on a filled path, a line cap other than the
+without a rule when there are several, a line cap other than the
 three, a rule or gradient nothing uses, a `url` no gradient answers, descending or out-of-range offsets, a
 transform that is not one invertible matrix, an attribute on `<defs>`, an entity, more than 8192
 bytes, more than 512 path commands a path or nesting deeper than 8 refuses it, each with a named
@@ -1450,7 +1486,7 @@ never be in force: `pad_glyphs_set_style` sets PlayStation instead (one line per
 `pad_glyphs_active` checks completeness again at every call. The start-up line names each set:
 
 ```
-ui: button pictures: Xbox complete, Nintendo complete, Wii Classic Controller complete without l3 r3, GameCube complete without l1 l3 r3 select, Sideways Joy-Con complete without l2 r2 r3 select, Ouya complete without select, Dreamcast complete without l3 r3, First Xbox complete without select, PSP/Vita complete without cross circle square triangle l2 r2 l3 r3 select, Wii Remote + Nunchuk complete without r1 r2 l3 r3, Wii Classic Controller Pro complete without l3 r3, Nintendo 64 complete without l3 r3, Xbox One / Series complete; PlayStation: the disc's own
+ui: button pictures: Xbox complete, Nintendo complete, Wii Classic Controller complete without l3 r3, GameCube complete without l1 l3 r3 select, Sideways Joy-Con complete without l2 r2 r3 select, Ouya complete without select, Dreamcast complete without l3 r3, First Xbox complete, PSP/Vita complete without cross circle square triangle l2 r2 l3 r3 select, Wii Remote + Nunchuk complete without r1 r2 l3 r3, Wii Classic Controller Pro complete without l3 r3, Nintendo 64 complete without l3 r3, Xbox One / Series complete, Stadia complete without l1 r1 l2 r2 l3 r3, Amazon Luna complete, Amazon Fire complete without l1 r1 l2 r2 l3 r3, PlayStation 4 / 5 complete without cross circle square triangle l1 r1 l2 r2 l3 r3, NVIDIA SHIELD complete; PlayStation: the disc's own
 ```
 
 (`without` lists the buttons the set has no file for; a refused stick press adds `(l3 refused)`),
@@ -1610,6 +1646,44 @@ units, 10 units of padding left and right, 13 above and below (the text's dark h
 the picture's right edge; a body line holds `UI_POPUP_BODY_WIDTH` (584 units), and the Graphics
 driver page wraps its long answers to it (`port/ui/settings.c` (`gpuFolderPopup`)).
 
+The panel is as wide and as high as its text, from grid line 30 down; the grid is 452 y units
+high (half field lines, `port/ui/font.h`) and the screen its lines 2 to 450, so the longest
+popup, the Chromebook notice of a title and eight body lines, ends on line 243.5 (265.7 with the
+Korean disc's lettering), a little under the middle of the screen. Across, the panel stops at 604
+units, and no line may be wider than its inside: at the push a title or a body line wider than
+`UI_POPUP_BODY_WIDTH` at its size is broken, Japanese and Korean text by `wrapWide` and any line
+still too wide at its last space that fits (`wrapSpaces`: a sentence pushed as the title, such as
+the renderer and graphics card answers with their names put in, or a body line written longer
+than the panel in one language). A title of several lines moves the body down by them
+(`panel`). A line that fits is left as written, so a popup that was inside its panel has the
+lines and the box it had. `ui_popup_title` gives the title as pushed, `ui_popup_title_shown` and
+`ui_popup_body` the lines as shown. A popup has no button prompt: it leaves by its time. Ctest
+`settings_adapter` and its disc runs (`testPopupsFit`) hold every popup the port pushes, made as
+its call site makes it, in every language with the disc's lettering: the box inside the screen,
+every line inside the box across and down, the text whole.
+
+`ui_popup_push_held` queues one held for a time of its own (`ui_popup_push` is it with 4 s). The
+notice after F12 (above, 8 s), the start guard's, and the start's notice that the processor draws
+every picture (issue 243), held 20 s
+(`UI_SOFT_NOTICE_SECONDS`) of real time, since such a popup's age comes from the window's clock
+(`ui_popup_set_clock`, set by `ui_host_init` to `SDL_GetTicksNS`; the device the notice is for
+steps the game a few times a second, where 20 s of counted vsyncs would be minutes), from the
+first `ui_popup_vsync` that shows it; without a clock (the tests, the headless build) and for
+every `ui_popup_push` popup the vsyncs are counted. Pushed once a run by `port/platform/window_soft.c`, its words from
+`port/ui/soft_notice.c` (`ui_soft_notice_title`, `ui_soft_notice_body`: the general text, or on a
+Linux desktop the cause's: the ChromeOS flag in three numbered steps (the flag, the page's
+Restart button not to be pressed since Linux apps may show no window after it, the Chromebook off
+and on again), the graphics chip there and no way to it in use (send the log to the issues
+address), a Graphics API chosen by hand (Automatic, the game started again), a next start that
+may use the chip (PLATFORM.md has the cases), or the cause not known (send
+the log); [BACKENDS.md](BACKENDS.md#the-window-and-the-order-the-backends-are-tried-in)).
+It never waits for a button, so a start that nobody watches goes on. The same notice is shown
+again from Options > Graphics > Why is the game slow? (`UI_OPT_GRAPHICS_SOFT_WHY`,
+`UiGraphicsHost.softNotice`, `window_soft_again`: the body for the cause found on this system,
+held 20 s again; not queued a second time while one with its title is showing or waiting,
+`ui_popup_has_title`; a log line `window: the processor's notice asked for again ...`). The Latin bodies are broken
+into lines by hand (`\n`) to fit `UI_POPUP_BODY_WIDTH`; Japanese, Korean and Chinese wrap.
+
 A Japanese body wider than the panel takes line breaks
 ([Strings and languages](#strings-and-languages)); a title is one line. `[dev] popup_test` queues a test popup from Main tick 100 and every
 150 ticks after (`ui_popup_dev_tick`).
@@ -1635,6 +1709,17 @@ on an item) and `decorate` (the page's own rows) (`port/ui/ui_list.h` (`UI_LIST_
 the list scrolls, wrapping at the ends as the Options screen's rows do, and a cursor landing on a
 heading moves on in the direction it came from. The rows are port rows made with
 `ui_settings_add_row` (`port/ui/ui_list.h`, header comment).
+
+Every list has the window's two marks, as the Options pages have (issue 255: the lists had none,
+so Remap controls gave no sign of the rows under its eighth): `ui_list_build` adds a ▲ and a ▼
+(`UI_LIST_MARK_W` 20 wide, dim, not selectable, the pointer roles `LT_POINTER_UP` and
+`LT_POINTER_DOWN`) `UI_LIST_MARK_GAP` 8 right of the columns' right edge, or left of the labels
+where that would pass the menu's 640 (Achievements and Music at x 608, Remap controls at 618, the
+model viewer's animation list at 384), and `ui_list_refresh` shows the up mark beside the first
+slot while items above are out of view and the down mark beside the last shown slot while items
+below are. A list of eight items or fewer shows neither. `ui_list_marks` gives the two properties;
+a Settings list page reports them through `ui_settings_page_marks` like any page, and
+`ui_settings_page_list` gives a page's list to the tests.
 
 ### Remap controls
 
@@ -2179,8 +2264,8 @@ Hard's toughness, the toughness values offered, the disc's notes).
   "Achievements stay on." for No cutscene look-around; Light sword colour's and Stick's say what
   changes and "From the next room" (neither suspends them). No cutscene look-around's note on the
   three 2001 discs is their own (`ui__variant_note`: it changes nothing there).
-- Debug menu is shown only while Developer mode is on and not on the June 2001 demo (`optShown`,
-  one log line there). Light sword colour is not shown on the North American disc and the two 2001
+- Debug menu is shown only while Developer mode is on, on every disc (`optShown`; the rows each
+  disc's menu lists: GAME_FEATURES.md "Developer mode"). Light sword colour is not shown on the North American disc and the two 2001
   previews (no light sword: `ui__variant_shown`, `settings: no Light sword colour row on <disc
   id> (the game has no light sword)` once per disc). Cross calls
   `ico_variants_debug_menu_pressed`, which logs `variants: the Debug menu is opened from Options`,
@@ -2472,15 +2557,21 @@ tick's shell (`statesProc`); `port/ui/settings_states.c` holds the host, the car
   | rows shown | pitch | the rows | Back | End Game |
   | --- | --- | --- | --- | --- |
   | none | - | - | + 20 (the data's) | its data place |
-  | 1 | 20 (`UI_PAUSE_PITCH`) | + 20 | + 40 | its data place |
-  | 2 | 16 (`UI_PAUSE_PITCH_CLOSE`) | + 16, + 32 | + 48 | its data place |
-  | 3 | 16 | + 16, + 32, + 48 | + 64 | its data place + 16 (`UI_PAUSE_END_DROP`) |
+  | 1 | 20 (`UI_PAUSE_PITCH`) | + 20 | + 40 | its data place, at least Back + 22 |
+  | 2 | 16 (`UI_PAUSE_PITCH_CLOSE`) | + 16, + 32 | + 48 | its data place, at least Back + 22 |
+  | 3 | 16 | + 16, + 32, + 48 | + 64 | its data place + 16 (`UI_PAUSE_END_DROP`), at least Back + 22 |
+
+  Back + 22 (`UI_PAUSE_END_GAP`, `ui__pause_end_at`) is the European disc's room with all three
+  rows, so it changes nothing there. The North American disc and the 2001 discs have End Game 60
+  lines under Options in the data, not 70: with the drop alone it sat 12 lines under Back with
+  three rows, the two boxes nearly touching.
 
   On the European disc with all three: Options 50, Photo mode 66, Save states 82, Achievements 98,
   Back 114, End Game 136 (120 in the data); its box ends on line 156, above the lower bar (200),
   and the rows' boxes end at x 296, left of the journey's lines (x 300). End Game's data place
   is taken in `repoint` on tables the check accepts (`ui__pause_end_capture`: its place under
-  Options, less the 16 when Back is at + 64, so a second install over moved rows finds the same
+  Options, less the 16 when Back is at + 64, and the place found before kept when moved tables
+  show End Game where that place puts it, so a second install over moved rows finds the same
   place), logged when it is found or changes (each build of the menus finds it again) as
   `settings: the pause menu's End Game is N lines under Options in the data`; before that it is
   not moved. On a Permadeath journey (`ico_difficulty_states_locked`)
@@ -2529,16 +2620,26 @@ tick's shell (`statesProc`); `port/ui/settings_states.c` holds the host, the car
   (`enable_game_pause`) and on any other screen. Android is not excluded: when the key was F6
   alone, a keyboard key on a phone, the page was refused there; as a row it can be a controller's
   button, which a phone has.
-- **Cards** (`buildStatesPage`): the header, then four cards `ST_PITCH` (44) field lines apart from
-  line `ST_Y0` (40): an image row 72 x 54 at x 40 (`lt_ext_add_image`; the picture drawn at its own
+- **Cards** (`buildStatesPage`): the header, then four cards `ST_PITCH` (41) field lines apart from
+  line `ST_Y0` (36): an image row 72 x 54 at x 40 (`lt_ext_add_image`; the picture drawn at its own
   shape inside it, centred: `lt_ext_image_fit`, a 16:9 picture as wide as the tile with bands above
   and below, nothing stretched), the label "Slot N" at
   x 124 (24 em, the only stop: the page's `rows[]` are these four, `UI_OPT_STATE_SLOT`, the action
   row their value row), the action word centred between the Options pages' arrows (`STEP_X`,
   `ARROW_*`: the pointer's roles are the value rows'), the area and play time 13 lines under the
   label (`areaName`, `playTimeText`: the save screen's own, in the note size) and the date 22
-  lines under it (`%Y-%m-%d %H:%M`, local time). The last card's date ends on line 204; the status
-  line (a note row, y 205) is under it. A slot not in use reads `UI_STR_STATES_EMPTY`; one that is in use
+  lines under it (`%Y-%m-%d %H:%M`, local time). The last card's date ends on line 190; the status
+  line under it is the other pages' note row (`NOTE_Y` 196, 30 high), where a text of two lines
+  ends above the screen's last line (225): its capitals start on line 200 and its second line's
+  descenders end on 219 in the European lettering and 221 in the Korean, the tallest. Every text
+  the line shows (the page's note, the title's hint, the second press, a slot's own line, a
+  Permadeath journey's) is wrapped at 580 and takes at most two lines in every language (ctest
+  `settings_states` and its disc runs, `testStatusFits`, measured with `lt_ext_row_text_lines`,
+  which gives the lines a text row's lettering stands on; the Asian disc's lettering is the widest,
+  and the Japanese note is worded to take two lines there); a text that would not fit is logged,
+  `settings: Save states status line is N lines and ends on line L of 225 (room for 2 lines): "text" (n)`.
+  A status line lower than the note row has no room for a second line: from line 205 the second
+  line's baseline is on line 226, under the screen's edge (issue 257). A slot not in use reads `UI_STR_STATES_EMPTY`; one that is in use
   but cannot load is greyed (`lt_ext_set_dim`) and, with the cursor on it, the status line gives the
   host's `refusal_str` (a `%s` and the colon before it cut off, `statesPlain`).
 - **Actions**: Save (only where `can_save()`), Load and Delete (only on a slot in use), stepped
@@ -2620,7 +2721,7 @@ Each is a ctest of `port/ui/CMakeLists.txt`; the Settings tests share a fixture:
   picture's once the override is cleared.
 - `pad_glyphs` (`test/pad_glyphs_test.c`): the button pictures' core, CPU only
   ([Button pictures](#button-pictures)): every set's shipped pieces read and the rest missing
-  (Xbox, Nintendo and Xbox One / Series eleven, First Xbox ten, the Wii Classic Controller's stick
+  (Xbox, Nintendo, Xbox One / Series, First Xbox and NVIDIA SHIELD eleven, the Wii Classic Controller's stick
   presses missing and falling back, the added sets by their tables), the contributor's corrections
   of 12 December 2026
   (`testCorrections`: the Wii Classic L1 and R1 the full-pull pictures' texels, the Pro's the plain
@@ -2630,6 +2731,13 @@ Each is a ctest of `port/ui/CMakeLists.txt`; the Settings tests share a fixture:
   sets that ship it, the Minus one file in the Nintendo and Wii sets, the Xbox One / Series set
   the Xbox texels with its own View, the Nintendo 64's R and L the Nintendo R1 and L1 texels, its
   four C buttons told apart by their triangles' tips, the Xbox LS and RS fit as without the Back),
+  the contributor's pictures of 18 and 19 December 2026 (`testDecember18`: the Stadia faces the
+  Nintendo white letters at the Xbox places, the Luna set the Xbox texels with its own action
+  button, the Fire A the Nintendo A and its B, X and Y the Dreamcast outlines in their colours,
+  each file's colours, the touchpad's linear gradient half way, the 142-unit Options drawn at 256
+  rows, the PlayStation 4 / 5 set the touchpad alone), the contributor's pictures of 20 December
+  2026 (`testDecember20`: the NVIDIA SHIELD set the Xbox texels with its own Back, the first
+  Xbox's Back a third one, the two files' ink boxes and colours),
   Select a group of its own in the group fits, the added sets' atlases with a cell for each shipped piece
   and none for the rest and each piece's colour (the file in that place), the reader's paths,
   shared rules and line caps on synthetic files and their refusals, every piece at
@@ -2649,7 +2757,9 @@ Each is a ctest of `port/ui/CMakeLists.txt`; the Settings tests share a fixture:
   took gradients and two paths; the full-pull pictures at 24 and 96 rows (their ink boxes, the
   letter's grey and black stroke, the burst's gradient worked out at a texel near its centre and at
   its tip, the burst over the letter's foot); two paths, two rules and a gradient read, with and
-  without its matrix alike, and each new refusal with its named reason; the source override with
+  without its matrix alike, a linear gradient with and without its matrix alike and its colour
+  along the vector, an open subpath on a filled path filled as if closed with its stroke left
+  open, and each new refusal with its named reason; the source override with
   PlayStation and with Xbox in force (drawn, its aspect, height, own fit and draw key, the group
   untouched, cleared, out of range, a refused picture never drawn) and the source atlas. Every
   sample point comes from the file's path data.
@@ -2661,11 +2771,14 @@ Each is a ctest of `port/ui/CMakeLists.txt`; the Settings tests share a fixture:
   the game's settings on the pages, what is written.
 - `settings_pads` (`test/settings_pads_test.c`, the European disc only, moved out of
   `settings_test.c` to keep that file under the 256 KiB cap): `testButtonPictures`: Auto's set
-  from a faked last pad kind (`ico_input_note_pad_kind`, GameCube and Joy-Con among them) with one
-  change counted a change, Wii Classic, Wii Classic Controller Pro, Nintendo 64 and Xbox One /
-  Series only by hand (the Pro without stick pictures and with its Minus on Select; the Nintendo
-  64 with its L on Select and no stick pictures; the Xbox One / Series with its View and LS and RS;
-  the Dreamcast with its D on Select), the row's fifteen values around from the title and the
+  from a faked last pad kind (`ico_input_note_pad_kind`, GameCube, Joy-Con, PlayStation 4 / 5,
+  Stadia, Luna and NVIDIA SHIELD among them) with one change counted a change, Wii Classic, Wii Classic
+  Controller Pro, Nintendo 64, Xbox One / Series and Amazon Fire only by hand (the Pro without
+  stick pictures and with its Minus on Select; the Nintendo 64 with its L on Select and no stick
+  pictures; the Xbox One / Series with its View and LS and RS; the Dreamcast with its D on Select;
+  Stadia, Luna, Fire, PlayStation 4 / 5, NVIDIA SHIELD and First Xbox with their Select
+  pictures), the row's twenty values
+  around from the title and the
   pause menu with the key written and saved on leaving, an incomplete set
   (`pad_glyphs_test_source`) skipped and the file's word for it read as Auto, an unknown word read
   as Auto.
@@ -2686,7 +2799,15 @@ Each is a ctest of `port/ui/CMakeLists.txt`; the Settings tests share a fixture:
   the repeating rows list, and Mirror mode's stick on the menus (the frame's negated x taken back
   by `lt_analog2Pad` through `ico_pad_menu_stick_x`, `docs/port/INPUT.md`).
 - `settings_adapter` (`test/settings_adapter_test.c`): the Graphics card row and Apply on another
-  card over a fake host ([Graphics > Apply](#graphics--apply)).
+  card over a fake host ([Graphics > Apply](#graphics--apply)); `testSoftware` (issue 243): the
+  Graphics API row's words and note when the processor draws, the Why is the game slow? row
+  (hidden with a graphics chip and with a host that has no `softNotice`, its words and note,
+  Cross asking the host for the notice each time with nothing switched or written, shown with one
+  renderer name), each cause's body, and in every language the flag notice's three numbered steps
+  (the flag in the first, the page's Restart in the second, the Chromebook in the third), the
+  words the Chromebook notices never use and every body's length; and by the pointer: pointing
+  at that row moves the cursor there, a click asks for the notice, and the touch layer's row
+  question finds the row. `ui`'s popups block: `ui_popup_has_title`.
 - `settings_desktop` (`test/settings_desktop_test.c`): Extras' Add to the applications menu row over a fake
   handler (hidden without one and on the pause menu, after Add to Steam, Cross, the popups, the
   strings; `_jpn`, `_kor`, `_cn`: the disc's confirm button).
@@ -2695,6 +2816,16 @@ Each is a ctest of `port/ui/CMakeLists.txt`; the Settings tests share a fixture:
   and the pause menu, the page off and on, her capture (keys only), one key one row, Square, Reset,
   what Back writes and reads back, the page left on her view opening again on Ico's, a key of hers
   captured for Ico leaving her rows with the switch on or off; `_jpn`, `_kor`, `_cn`: the same on those discs' numbers.
+- `settings_marks` (`test/settings_marks_test.c`; `_jpn`, `_kor`, `_cn`, `_ntsc`, `_aug6`,
+  `_jun26`: the same on those discs): the window marks on every page (issue 255). The list
+  component alone at 0 to 20 items in the three column styles (no mark to eight items, the marks'
+  places, the down mark alone at the top, both in the middle, the up mark alone at the end, the
+  wrap at both ends, a list that shrinks); then every Settings page that has a layout, from the
+  title, from the pause menu and with Keyboard for player 2 on, walked down past its last row and
+  back up: at every step a row or item above the window means the up mark is shown and one below
+  the down mark, and neither is shown otherwise; a page with more rows than slots and no marks
+  fails, so does a page that is not walked unless it is in the table of pages without a window
+  (`kFixed`: States, the RetroAchievements sign-in, the touch layout editor, with the reason).
 - `settings_invert` (`test/settings_invert_test.c`): Controls > Invert camera left/right and
   up/down: the rows from the title and the pause menu, on a computer and a phone, after Stick fix,
   Off, a note under each, no Invert mouse up/down row (Mouse camera, Mouse sensitivity, Mouse
@@ -2715,9 +2846,9 @@ Each is a ctest of `port/ui/CMakeLists.txt`; the Settings tests share a fixture:
   sheets, seven centred on a disc picture's box within half a pixel and inside it, the faces one
   height and the shoulders one height, one of each filling its box, the LS and RS in L3's and
   R3's word places and the Back in Select's; per set the L3, R3 and Select (Reset) items' pieces,
-  the words kept: Xbox, Xbox One / Series and Nintendo the stick pictures and Select, the first
-  Xbox the stick pictures alone, the Wii Classic Controller, the Dreamcast and the Nintendo 64
-  Select alone, PlayStation the words); the touch overlay at 1080p
+  the words kept: Xbox, Xbox One / Series, Amazon Luna, NVIDIA SHIELD, the first Xbox and Nintendo
+  the stick pictures and Select, the Ouya the stick pictures alone, the Wii Classic Controller, the Dreamcast, the Nintendo
+  64, Stadia, Amazon Fire and PlayStation 4 / 5 Select alone, PlayStation the words); the touch overlay at 1080p
   (`settings_touch_<set>_1080.png`: with Xbox every zone with a picture takes the art, the Select
   key's Back inside the key and centred on it within half a pixel,
   `ui__touch_art_zones`; for each set each picture centred on its button within half a pixel and
@@ -2725,7 +2856,8 @@ Each is a ctest of `port/ui/CMakeLists.txt`; the Settings tests share a fixture:
   at its limit, and every button at 0.5 and 2 times its size giving pictures 0.5 and 2 times as
   large within a pixel, `ui__touch_art_quad`; PSP/Vita taking the art on L1 and R1 alone; the
   Dreamcast on the eight and its D on the Select key, inside the key and centred within half a
-  pixel; then L3 and R3 on the screen, `ico_touch_gate_set`:
+  pixel; the NVIDIA SHIELD and first Xbox sets each with its Back on the Select key the same way
+  (`settings_touch_shield_1080.png`, `settings_touch_first_xbox_1080.png`); then L3 and R3 on the screen, `ico_touch_gate_set`:
   their LS and RS art with Xbox and Nintendo, centred on the button and inside its circle, none
   with PlayStation or the Wii Classic Controller). The full-pull pictures (set directly with
   `pad_glyphs_set_source_override`) under PlayStation: the prompt line with R1's

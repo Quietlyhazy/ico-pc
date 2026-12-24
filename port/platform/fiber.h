@@ -119,6 +119,34 @@ int ico_fiber_current_stack(void **lo, void **hi);
 /* 1 when addr is in the running fiber's guard band or guard page (Windows;
    0 elsewhere, on the host context and for any other address). */
 int ico_fiber_guard_hit(uintptr_t addr);
+/* Windows x64: how many times setting a guard page moved the calling
+   thread's TEB stack words and they were put back (fiber.c guard_arm,
+   issue 251); 0 elsewhere. */
+unsigned long ico_fiber_guard_limit_put_back(void);
+/* Windows: the pool slot whose guard band or guard page holds addr (any
+ * fiber's, running or not), -1 for any other address and elsewhere.
+ * Issue 251: a touch of another fiber's guard page (a read or write of a
+ * stack that is not the running one's, at the depth where the page lies)
+ * raises STATUS_GUARD_PAGE_VIOLATION on the toucher; ico_fiber_guard_hit
+ * names only the running fiber's, so before v0.12.7 the fault went to the
+ * system with no handler on the fiber's stack and the run ended with code
+ * 0x80000001 and nothing in the log.  The page was an ordinary stack page
+ * before v0.12.6, and the system has already taken the guard off by the
+ * time the handler runs, so diag_host.c logs the touch and lets the access
+ * go on as it did then. */
+int ico_fiber_guard_slot(uintptr_t addr);
+/* A live pool slot's stack bounds [lo, hi) (minicoro's stack_base and
+   size); -1 for a free slot. */
+int ico_fiber_slot_stack(int slot, uintptr_t *lo, uintptr_t *hi);
+/* Windows x86-64: the running fiber's frames from a fault's CONTEXT, as
+   ico_fiber_fault_unhandled walks them, into pcs (at most max): their
+   count; 0 elsewhere and on the host.  For the guard-page note (issue
+   251), which names the call that reached into another stack. */
+int ico_fiber_walk(const void *context, uintptr_t *pcs, int max);
+/* The same walk on any stack [lo, hi) (an OS thread's, from its thread
+   block's StackLimit and StackBase): the frames' count, 0 off Windows
+   x86-64 and when the context's stack pointer is not in the range. */
+int ico_stack_walk(const void *context, uintptr_t lo, uintptr_t hi, uintptr_t *pcs, int max);
 /* Windows x86-64: 1 when a fault on the running fiber (context: the
  * fault's CONTEXT) will reach no handler of the system's.  A thread's
  * unhandled filter is called from the thread's first frame (the system's

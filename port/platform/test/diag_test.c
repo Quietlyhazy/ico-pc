@@ -26,6 +26,10 @@
  *               start-up set's pipelines;
  *   - stall:    the tick stands still and nothing else moves: the later
  *               limit fires;
+ *   - playchecks: in play the start-up checks run again inside one Main
+ *               tick (a new SCENE size): each check begun, drawn in or
+ *               ended is progress, 2.4 s of them pass a 1 s later limit;
+ *               a silent check after them fires it;
  *   - present:  with an effects program set, a fake present of 4 s inside a
  *               2 s later limit (the tick stands still) does not fire (only
  *               the part above 1 s is excused); the stall after it does,
@@ -390,6 +394,30 @@ static void progress_child(int progress)
     exit(0);
 }
 
+/* In play (no switch), a new SCENE size's checks run again inside one
+   Main tick (issue 243's question from issue 248): ticks stopped at 1, a
+   1 s later limit, three checks for 2.4 s in all, each begun, a picture
+   every 0.4 s inside and ended (ico_diag_switch_check): no fire; then a
+   check that begins and stays silent: the later limit fires naming the
+   tick, as for any stall */
+static void play_checks_child(void)
+{
+    static const char *const names[] = {"shadow count", "mblur", "tail depth"};
+    fake_ticks = 1;
+    ico_diag_start(0, 1);
+    for (int c = 0; c < 3; c++) {
+        ico_diag_switch_check(ICO_DIAG_CHECK_BEGIN, names[c]);
+        pause_ms(400);
+        ico_diag_switch_check(ICO_DIAG_CHECK_PICTURE, names[c]);
+        pause_ms(400);
+        ico_diag_switch_check(ICO_DIAG_CHECK_END, names[c]);
+    }
+    ico_diag_log("test: the checks kept it alive (progress %u)", ico_diag_progress());
+    ico_diag_switch_check(ICO_DIAG_CHECK_BEGIN, "fog");
+    pause_ms(5000);
+    exit(0);
+}
+
 /* The renderer's switch (Options > Graphics > Apply), with diag_test
    --switch (ctest diag_switch):
    "step": stderr as the window build has it on Windows (the log, fully
@@ -407,7 +435,48 @@ static void progress_child(int progress)
    between with the same count, the set's end with total 0) and then the
    pipeline set's step: the log holds the progress phases' lines in order,
    the set's first, its three quarters, its end, the pipeline set, and no
-   line for the shaders between the quarters. */
+   line for the shaders between the quarters.
+   "switchchecks" (issue 248): under one step line, three start-up checks
+   (ico_diag_switch_check), 3.9 s in all against the watch's 2 s: the
+   first and the last draw nothing for 1.2 s (their begin and end alone
+   move the watch), the middle one begins a picture every 0.5 s; no end,
+   and the line that the checks ran past half the limit, once;
+   "switchcheckhang": the same step, a check that ends, then one that
+   begins a picture and is then silent: the watch ends the run naming the
+   step, and the line before the report counts the check ended and the
+   picture since the step and names the silent check. */
+static void switch_checks(int hang)
+{
+    int i;
+    ico_diag_step("window: switch to opengl: the fog self-test");
+    if (hang) {
+        ico_diag_switch_check(ICO_DIAG_CHECK_BEGIN, "shadow count");
+        pause_ms(300);
+        ico_diag_switch_check(ICO_DIAG_CHECK_END, "shadow count");
+        ico_diag_switch_check(ICO_DIAG_CHECK_BEGIN, "a1x forms");
+        ico_diag_switch_check(ICO_DIAG_CHECK_PICTURE, "a1x forms");
+        pause_ms(10000);
+        exit(0);
+    }
+    ico_diag_switch_check(ICO_DIAG_CHECK_BEGIN, "shadow count");
+    pause_ms(1200);
+    ico_diag_switch_check(ICO_DIAG_CHECK_END, "shadow count");
+    ico_diag_switch_check(ICO_DIAG_CHECK_BEGIN, "paste");
+    for (i = 0; i < 3; i++) {
+        pause_ms(500);
+        ico_diag_switch_check(ICO_DIAG_CHECK_PICTURE, "paste");
+    }
+    ico_diag_switch_check(ICO_DIAG_CHECK_END, "paste");
+    ico_diag_switch_check(ICO_DIAG_CHECK_BEGIN, "a1x forms");
+    pause_ms(1200);
+    ico_diag_switch_check(ICO_DIAG_CHECK_END, "a1x forms");
+    ico_diag_step("window: switch to opengl: the rate card");
+    ico_diag_watchdog_switch(0, NULL);
+    ico_diag_log("test: switch done");
+    pause_ms(300);
+    exit(0);
+}
+
 static void switch_child(const char *mode, const char *log)
 {
     int i;
@@ -430,6 +499,9 @@ static void switch_child(const char *mode, const char *log)
         ico_diag_step("window: switch to opengl: a stub step that never returns");
         pause_ms(10000);
         exit(0);
+    }
+    if (strcmp(mode, "switchchecks") == 0 || strcmp(mode, "switchcheckhang") == 0) {
+        switch_checks(strcmp(mode, "switchcheckhang") == 0);
     }
     ico_diag_step("window: switch to opengl: starting the renderer (the device and its shaders)");
     for (i = 0; i < 16; i++) {
@@ -1319,7 +1391,8 @@ static void run_child(const char *mode, const char *log)
     } else if (strcmp(mode, "abort") == 0) {
         fn = abort_thread;
     } else if (strcmp(mode, "step") == 0 || strcmp(mode, "switchhang") == 0 ||
-               strcmp(mode, "switchok") == 0) {
+               strcmp(mode, "switchok") == 0 || strcmp(mode, "switchchecks") == 0 ||
+               strcmp(mode, "switchcheckhang") == 0) {
         switch_child(mode, log);
     } else if (strcmp(mode, "watchdog") == 0) {
         fn = spin_thread;
@@ -1335,6 +1408,8 @@ static void run_child(const char *mode, const char *log)
         ico_diag_start(1, 2);
     } else if (strcmp(mode, "progress") == 0 || strcmp(mode, "stall") == 0) {
         progress_child(strcmp(mode, "progress") == 0 ? 1 : 0);
+    } else if (strcmp(mode, "playchecks") == 0) {
+        play_checks_child();
     } else if (strcmp(mode, "present") == 0 || strcmp(mode, "presentfirst") == 0 ||
                strcmp(mode, "presentplain") == 0) {
         present_child(strcmp(mode, "presentfirst") == 0, strcmp(mode, "presentplain") != 0);
@@ -1848,6 +1923,32 @@ static int switch_cases(const char *self)
         CHECK(count_of(s, "\nwindow: shaders: the start-up set is over") == 1);
         CHECK(strstr(s, "\nwindow: shaders: 2 of 16") == NULL);
     }
+
+    /* issue 248: the checks under one step line, 3.9 s in all against
+       the 2 s watch, each moving it */
+    r = run(self, "switchchecks", log);
+    s = read_file(log);
+    CHECK(r == 0);
+    CHECK(strstr(s, "test: switch done") != NULL);
+    CHECK(strstr(s, "WATCHDOG") == NULL);
+    CHECK(count_of(s, "ico_pc: diagnostics: watchdog: switching the renderer from vulkan to "
+                      "opengl (test): the start-up checks have run ") == 1);
+    CHECK(strstr(s,
+                 "past half the switch's limit of 2 s; each check begun or ended and each "
+                 "picture drawn in one is progress, so only 2 s with none ends the run") != NULL);
+
+    /* one check silent past the watch's limit still ends the run */
+    r = run(self, "switchcheckhang", log);
+    s = read_file(log);
+    CHECK(r == 4);
+    CHECK(strstr(s,
+                 "WATCHDOG: switching the renderer from vulkan to opengl (test): nothing moved "
+                 "for 2 s (the last step: window: switch to opengl: the fog self-test)") != NULL);
+    CHECK(strstr(s, "ico_pc: watchdog: switching the renderer from vulkan to opengl (test): since "
+                    "the last step line 1 start-up check ended and 1 picture began in them (1 "
+                    "and 1 in the switch); inside the check \"a1x forms\" for ") != NULL);
+    CHECK(strstr(s, "s, its last picture begun ") != NULL);
+    CHECK(strstr(s, "no new Main tick") == NULL);
     remove(log);
     if (fails != 0) {
         printf("diag_test --switch: %d check(s) failed\n", fails);
@@ -2104,6 +2205,21 @@ int main(int argc, char **argv)
     CHECK(strstr(s, "test: exit hook") != NULL);
     CHECK(strstr(s, "ico_pc: while:") == NULL);
     CHECK(strstr(s, "graphics driver") == NULL);
+    {
+        /* issue 251: the end in short as the log's last lines, for a
+           reader that keeps only the end (a launcher's report) */
+        const char *t = strstr(s, "ico_pc: ---- the end of this run in short");
+        const char *c = t != NULL ? strstr(t, "ico_pc: CRASH: SIGSEGV") : NULL;
+        const char *f = c != NULL ? strstr(c, "ico_pc: this run: ") : NULL;
+        const char *w = f != NULL ? strstr(f, "ico_pc: the whole log: ") : NULL;
+        const char *e = w != NULL ? strstr(w, "ico_pc: the run ended: ") : NULL;
+
+        CHECK(t != NULL && c != NULL && f != NULL && w != NULL && e != NULL);
+        CHECK(c != NULL &&
+              strstr(c, "on game thread #1 segv_thread; reading address 0x0\n") != NULL);
+        /* after the whole block (its stack scan's lines) */
+        CHECK(t != NULL && t > strstr(s, "return-address candidates"));
+    }
     if (fails) {
         printf("--- segv log ---\n%s\n", s);
     }
@@ -2153,6 +2269,8 @@ int main(int argc, char **argv)
     s = read_file(log);
     CHECK(r == 4);
     CHECK(strstr(s, "WATCHDOG: no Main tick 1 s after boot started") != NULL);
+    /* issue 251: the end in short before the end line */
+    CHECK(strstr(s, "ico_pc: the end: watchdog\nico_pc: this run: ") != NULL);
     CHECK(strstr(s, "the main thread was at") != NULL);
     CHECK(strstr(s, "#1 spin_thread") != NULL);
     CHECK(strstr(s, "test: exit hook (watchdog)") != NULL);
@@ -2261,6 +2379,22 @@ int main(int argc, char **argv)
     CHECK(strstr(s, "a movie was playing") == NULL);
     if (fails) {
         printf("--- stall log ---\n%s\n", s);
+    }
+
+    /* in play, the size checks run again inside one Main tick: each check
+       begun, drawn in or ended is the second sign of life, so 2.4 s of them
+       against a 1 s later limit do not fire; a silent check after them
+       does, as a stall */
+    r = run(argv[0], "playchecks", log);
+    s = read_file(log);
+    CHECK(r == 4);
+    CHECK(strstr(s, "test: the checks kept it alive (progress 9)") != NULL);
+    CHECK(strstr(s, "WATCHDOG: no new Main tick for 1 s (the last was tick 1, progress 10)") !=
+          NULL);
+    CHECK(strstr(s, "WATCHDOG:") != NULL &&
+          strstr(s, "test: the checks kept it alive") < strstr(s, "WATCHDOG:"));
+    if (fails) {
+        printf("--- playchecks log ---\n%s\n", s);
     }
 
     /* with an effects program a long present is not a stall: the later limit

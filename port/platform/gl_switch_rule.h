@@ -28,7 +28,10 @@
  *    left as it is;
  *  - Automatic's last resort: on a Linux desktop OpenGL ES is tried after
  *    Vulkan and OpenGL both did not start (ico_auto_last_resort); nowhere
- *    else does Automatic pick it.
+ *    else does Automatic pick it;
+ *  - Automatic's walk over those (ico_auto_walk_next), which on a Linux
+ *    desktop passes over a device that draws with the processor while
+ *    another API may have a graphics chip (issue 243).
  */
 #ifndef ICO_PLATFORM_GL_SWITCH_RULE_H
 #define ICO_PLATFORM_GL_SWITCH_RULE_H
@@ -78,6 +81,81 @@ const char *ico_gles_start_fallback(const char *backend, int vulkanLinked, int c
    (ICO_WINDOW_RESTART). */
 const char *ico_auto_last_resort(int linuxDesktop, int chosen, int glesLinked, int glesTried,
                                  const char *failed);
+
+/* Automatic's walk at the start (window_host.c window_fallback_backend):
+   after a renderer did not start, the next one to try.  The order: Vulkan
+   first (the start's own), then the build's fallback order (order[0..n),
+   window_host.c s_fallbackOrder: Direct3D 12 on Windows, then OpenGL),
+   each once a start and only when linked; then OpenGL ES as the last
+   resort on a Linux desktop (ico_auto_last_resort), once, unless a compile
+   thread holds the desktop library (glesHeld: ico_gl_switch_refusal's
+   words, which the walk hands back in *held instead of trying it).  The
+   walk sees only that a renderer did not start: a Vulkan whose device
+   could not be made and one whose window's first swapchain could not be
+   made (port/rhi/vk/vk_device.c) are followed alike by OpenGL.
+
+   Issue 243, a graphics chip on any API first: on a Linux desktop with
+   no renderer chosen, each try refuses a device that draws with the
+   processor (ico_auto_refuse_software, the window's rhi_soft_set_refused)
+   and the try counts as not started with failedSoftware 1.  When the walk
+   has nothing left and a renderer was passed over that way, it ends on
+   the first one passed over (Vulkan when that was its software device),
+   with a software device then taken (final 1): the choice the walk made
+   before this rule.  A renderer the player chose is never walked (NULL).
+
+   What a try that is passed over costs (read from the code, not timed on
+   a device): each try judges its device at the cheapest question its API
+   has an answer to, before anything of the renderer is made.  Vulkan: the
+   window, the instance, the window's surface and the device list
+   (port/rhi/vk/vk_device.c vkr_pick_device); no logical device, no
+   swapchain, no shader.  OpenGL and OpenGL ES: the window, one context and
+   its GL_RENDERER string (port/rhi/gl/gl_device.c gl_software_ok); no
+   shader.  A context is the least OpenGL answers through, and SDL makes a
+   window of the API's own kind for it, so the three windows cannot be
+   one.  On a system whose every API draws with the processor the walk is
+   therefore three passed-over tries (Vulkan, OpenGL, OpenGL ES) and then
+   Vulkan's whole start, at every start: nothing is remembered between
+   starts, since the fix the notice asks for (a group, a ChromeOS setting)
+   changes the answer without changing any file the game could key on.
+   The time the tries took is counted (ico_auto_walk_spent) and written
+   in the walk's lines.  A start with a renderer chosen ([video] backend,
+   as every window test's ini has) or a device named never walks. */
+typedef struct IcoAutoWalk {
+    unsigned tried;       /* bit i: order[i] tried this start */
+    int glesTried;        /* OpenGL ES tried this start */
+    char passed[16];      /* the first renderer passed over for drawing with the processor */
+    int final;            /* the last step taken: passed[] again, software allowed */
+    unsigned failedTries; /* tries that did not start (ico_auto_walk_spent) */
+    uint64_t spentNs;     /* and the time they took, each from its window's making */
+} IcoAutoWalk;
+
+typedef struct IcoAutoFacts {
+    const char *const *order; /* window_host.c s_fallbackOrder */
+    int n;
+    int linuxDesktop;                /* ICO_LINUX_DESKTOP_BUILD */
+    int chosen;                      /* the player chose the renderer */
+    int (*linked)(const char *name); /* the build has it */
+    const char *glesHeld;            /* NULL, or why OpenGL ES cannot be tried now */
+} IcoAutoFacts;
+
+/* name tried this start outside the walk (the restart's Direct3D 12) */
+void ico_auto_walk_mark(IcoAutoWalk *w, const IcoAutoFacts *f, const char *name);
+/* The renderer to try after failed (NULL: a try the walk itself offered
+   could not be set up, go on), NULL when nothing is left; *held (may be
+   NULL) gets glesHeld when OpenGL ES was skipped for it. */
+const char *ico_auto_walk_next(IcoAutoWalk *w, const IcoAutoFacts *f, const char *failed,
+                               int failedSoftware, const char **held);
+/* A try that did not start took ns (from the making of its window to the
+   renderer's answer): counted, whatever the walk does next. */
+void ico_auto_walk_spent(IcoAutoWalk *w, uint64_t ns);
+/* "3 tries that did not start, 0.84 s" (or "1 try that did not start,
+   0.21 s"; "no try before it" with none) into out for the walk's lines;
+   out is returned. */
+const char *ico_auto_walk_spent_text(const IcoAutoWalk *w, char *out, size_t n);
+/* Whether this start's try refuses a software device: a Linux desktop, no
+   renderer chosen, not the walk's last step (IcoAutoWalk.final). */
+int ico_auto_refuse_software(int linuxDesktop, int chosen, int final);
+
 /* 1 on a Linux desktop build (the first argument of ico_auto_last_resort) */
 #if defined(__linux__) && !defined(__ANDROID__)
 #define ICO_LINUX_DESKTOP_BUILD 1
@@ -117,6 +195,41 @@ int ico_window_reuse(int android, const char *running, const char *want);
 #else
 #define ICO_ANDROID_BUILD 0
 #endif
+
+/* A video driver without a window manager (issue 253: SDL's kmsdrm on a
+   handheld with one 640x480 mode): the game's window there is the display
+   itself, so no window of another size can exist.  SDL does not say so
+   through its API (its kmsdrm driver does not mark itself fullscreen-only,
+   and gives an OpenGL window the display's closest mode on its own), and
+   its Vulkan surface there fails for a window that is not one of the
+   display's modes (SDL 3.4 src/video/kmsdrm/SDL_kmsdrmvulkan.c: "Vulkan
+   couldn't find a predefined mode for that window size and couldn't create
+   a suitable mode"), so the rule goes by the driver's name: 1 for "kmsdrm"
+   and "vivante" (SDL's two Linux drivers that draw straight to a display),
+   0 for every other name and for NULL. */
+int ico_window_display_only(const char *driver);
+
+/* The window the start makes (window_host.c ico_window_run, before
+   SDL_CreateWindow) from the option's mode and the default size w x h.  On
+   a display-only driver: fullMode (the Fullscreen mode's number) at the
+   display's own mode, deskW x deskH (SDL's desktop mode), or, when that is
+   unknown (0), the first of the display's listed modes with a size, or,
+   with no list either, w x h as asked (SDL then chooses).  Elsewhere the
+   option's mode and w x h unchanged.  changed is 1 where the mode or the
+   size is not what was asked (the start says so in one line); the option
+   and the config file are never written for it. */
+typedef struct IcoDisplaySize {
+    int w, h;
+} IcoDisplaySize;
+
+typedef struct IcoWindowPlace {
+    int mode, w, h;
+    int displayOnly; /* ico_window_display_only(driver) */
+    int changed;
+} IcoWindowPlace;
+
+IcoWindowPlace ico_window_start_place(const char *driver, int mode, int fullMode, int w, int h,
+                                      int deskW, int deskH, const IcoDisplaySize *modes, int n);
 
 /* The probe's marker in its cache (window_gles_probe.c, gles-probe.txt).
    While a probe runs the cache holds "probing <version>": read again by the

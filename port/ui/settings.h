@@ -133,6 +133,11 @@ void (*ui_settings_quit_handler(void))(void);
    is installed; the window host installs it so the row follows Alt+Enter and
    the window manager.  NULL removes it (headless, tests). */
 void ui_settings_set_window_mode_query(int (*fn)(void));
+/* on 1: the Window mode row cannot be stepped (it still shows the query's
+   answer): the window host sets it where the video driver has no window
+   manager and the game's window is the display (issue 253).  0, the
+   default, steps as ever. */
+void ui_settings_set_window_mode_fixed(int on);
 /* The Anti-aliasing row's list: the RdAntiAlias values (a bit each, as
    rd_aa_supported_mask) the row steps through.  Without a query the
    renderer's own answer (a build without it: Off and the supersampling
@@ -346,6 +351,15 @@ typedef struct UiGraphicsHost {
     const char *(*automatic)(void);
     const char *(*runningAdapter)(void);
     double (*switchSeconds)(void);
+    /* (may be NULL: 0) 1 when the renderer running draws with the
+       processor (a software renderer, issue 243): the Graphics API row
+       says so beside it (UI_STR_VAL_GRAPHICS_SOFTWARE) */
+    int (*software)(void);
+    /* (may be NULL: no row) shows the start's notice for that again
+       (port/ui/soft_notice.h, the body for the cause found on this
+       system): the Graphics page's "Why is the game slow?" row
+       (UI_OPT_GRAPHICS_SOFT_WHY), shown while software() is 1 */
+    void (*softNotice)(void);
 } UiGraphicsHost;
 
 void ui_settings_set_graphics_host(const UiGraphicsHost *host);
@@ -976,6 +990,11 @@ typedef enum UiSettingsOpt {
     UI_OPT_GRAPHICS_APPLY,
     UI_OPT_GRAPHICS_KEEP,
     UI_OPT_GRAPHICS_REVERT,
+    /* Graphics page: "Why is the game slow?" (shown while the renderer
+       running draws with the processor and the host can show the start's
+       notice again, UiGraphicsHost.softNotice; issue 243): Cross shows
+       that notice again */
+    UI_OPT_GRAPHICS_SOFT_WHY,
     /* Extras > Add to Steam (desktop; shown from the title while a host
        handler is set) */
     UI_OPT_EXTRAS_STEAM,
@@ -1117,9 +1136,13 @@ unsigned ui_settings_wrap_note(int strId, char *out, unsigned size);
    NULL (tests). */
 int ui_settings_page_scroll(UiSettingsPage page, int *shownByRule, int *offset, int *slots);
 /* A page's two marks, the rows above and below the window (*up, *down;
-   -1 on a page whose rows always fit).  Returns 1 when the page has them
-   (tests). */
+   -1 on a page whose rows always fit; a list page's are its list's,
+   ui_list.h).  Returns 1 when the page has them (tests). */
 int ui_settings_page_marks(UiSettingsPage page, int *up, int *down);
+/* A list page's list (Achievements, Remap controls, Extras > Music), NULL
+   for any other page (tests). */
+struct UiList;
+const struct UiList *ui_settings_page_list(UiSettingsPage page);
 /* Whether the row whose label is `label` shows by its page's rule (the
    entry, the game's state: optShown), in the window or scrolled out of it;
    0 for a row of no page (tests). */

@@ -1,6 +1,7 @@
 /* settings_states_test.c: the Save states page, the pause menu's rows
  * (Photo mode, Save states, Achievements: their places with three, two and
- * one shown, End Game 16 lines lower with three, offsets from the data's
+ * one shown, End Game 16 lines lower with three and at least 22 under Back
+ * with any (End Game 60 under Options, the North American data), offsets from the data's
  * own places; no Square prompt there) and the Continue screen's Square prompt (settings.c, "the
  * Save states page"), over the shared fixture (settings_fixture.h) with a
  * fake UiStatesHost, fake picture textures and a fake Continue screen; the
@@ -17,8 +18,13 @@
  * every disc's run): the hold type and, on the disc with a language of its
  * own, the game's language the restore put back are this run's again, the
  * Debug menu closed when the state had developer mode on and this run has
- * it off; nothing when they already are this run's. */
+ * it off; nothing when they already are this run's.  The status line's
+ * every text in every language inside the screen on every disc
+ * (testStatusFits), and every page's note on at most two lines with the
+ * disc's lettering in force (testPageNotesFit). */
 #include "settings_fixture.h"
+#include "settings_pause_rows.h" /* ui__pause_end_dy */
+#include "settings_states.h"     /* ui__settings_wrap_note */
 #include "photo_mode.h"
 #include "pointer.h"
 #include "popup.h"
@@ -415,6 +421,33 @@ static void testPauseRows(void)
     pausePlaces("Options 46, End Game 124", all2, 46, 110, 140);
     CHECK(lt_ext_rim_of(all2[0]) == o && lt_ext_rim_of(all2[1]) == o && lt_ext_rim_of(all2[2]) == o,
           "built again: the rows lettered as Options");
+
+    /* End Game 60 lines under Options in the data (the North American and
+       2001 discs): with rows shown it stays 22 lines under Back, as on the
+       European disc (three rows: 136; two: 120), and installing the moved
+       tables again keeps its data place */
+    startMenus(1, 11);
+    texProperty[o].dispY = 50;
+    texProperty[fxRow(295)].dispY = 70;
+    texProperty[e].dispY = 110;
+    lt_ext_reset();
+    ui_settings_reset();
+    ui_settings_install();
+    toPause();
+    const int all3[3] = {ui_settings_photo_row(), ui_settings_states_row(),
+                         ui_settings_achievements_row()};
+    pausePlaces("End Game 110", all3, 50, 114, 136);
+    ui_settings_install();
+    frame(0);
+    pausePlaces("End Game 110, installed again", all3, 50, 114, 136);
+    CHECK(ui__pause_end_dy() == 60, "End Game's data place kept: %d under Options",
+          ui__pause_end_dy());
+    stage_no = 1;
+    lt_switch_layout(fxLayout(54));
+    settle(fxLayout(54), 20);
+    toPause();
+    const int noPhoto3[3] = {-1, all3[1], all3[2]};
+    pausePlaces("End Game 110, no stage", noPhoto3, 50, 98, 120);
 }
 
 /* Extras: nine rows from both entries, host or not, none of them Save states */
@@ -657,11 +690,11 @@ static void testCards(void)
               lt_ext_row_dim(c[0][5]) == 0 && lt_ext_row_dim(c[3][5]) == 0,
           "only the slot that cannot load is greyed");
 
-    /* geometry: 44 apart from 40, each card's rows inside it, all inside the
+    /* geometry: 41 apart from 36, each card's rows inside it, all inside the
        226 lines, the status line under the last card */
     const LtProp *lay = lt_ext_layout(sl);
     for (int i = 0; i < UI_STATES_SLOTS; i++) {
-        const int y = 40 + 44 * i;
+        const int y = 36 + 41 * i;
         const LtProperty *im = lt_ext_prop(c[i][0]);
         CHECK(im->dispX == 40 && im->dispW == 72 && im->dispH == 54 && im->dispY == y,
               "slot %d: picture box %d,%d %dx%d", i + 1, im->dispX, im->dispY, im->dispW,
@@ -964,6 +997,291 @@ static void testTitle(void)
     cardRows(0, c2);
     CHECK(strstr(txt(c2[7]), "A state belongs to this disc") != NULL,
           "the pause menu: the line says \"%s\"", txt(c2[7]));
+}
+
+/* The status line's every text in every language, as its row letters it
+   (issue 257: at y 205 the note's second line, "the action.", was under the
+   screen's last line in English at 4:3): the page's note from the pause
+   menu and from the title, the second press asked for Save and for Delete,
+   every line the host gives a slot (main_host.c states_list:
+   UI_STR_STATES_CKPT_ROW and state_refusal_str's), and a Permadeath
+   journey's.  Each is the whole text on at most two lines, the row is the
+   other pages' note row (y 196), the last line's descenders end at least
+   three field lines above the screen's last (LT_EXT_SCREEN_BOTTOM: where
+   a note row's two lines end in the tallest lettering, the Korean), the
+   capitals start at least six lines under the last card's date, and the
+   cards stand under the header.  On every disc (the lettering's geometry is
+   the disc's sheet's). */
+#define ST_NOTE_ROW_Y 196
+#define ST_BOTTOM_MARGIN 3.0f
+#define ST_DATE_GAP 6.0f
+
+static void stripBlanks(const char *in, char *out, size_t size)
+{
+    size_t n = 0;
+    for (; *in && n + 1 < size; in++) {
+        if (*in != ' ' && *in != '\n') {
+            out[n++] = *in;
+        }
+    }
+    out[n] = '\0';
+}
+
+static int s_fitChecked;
+
+/* want: the text the line should be (NULL: not compared) */
+static void statusFits(const char *lang, const char *what, const int c[8], int lastDate,
+                       const char *want)
+{
+    char a[400], b[400];
+    float top = 0.0f, bottom = 0.0f, dateBottom = 0.0f;
+    const int n = lt_ext_row_text_lines(c[7], &top, &bottom);
+    (void)lt_ext_row_text_lines(lastDate, NULL, &dateBottom);
+    s_fitChecked++;
+    CHECK(n >= 1 && n <= 2, "%s %s: the status line on one or two lines (%d: \"%s\")", lang, what,
+          n, txt(c[7]));
+    CHECK(bottom <= (float)LT_EXT_SCREEN_BOTTOM - ST_BOTTOM_MARGIN,
+          "%s %s: the status line ends on line %.1f, inside the screen (to %d less %.0f): \"%s\"",
+          lang, what, (double)bottom, LT_EXT_SCREEN_BOTTOM, (double)ST_BOTTOM_MARGIN, txt(c[7]));
+    CHECK(top >= dateBottom + ST_DATE_GAP,
+          "%s %s: the status line's capitals from line %.1f, the last date to %.1f", lang, what,
+          (double)top, (double)dateBottom);
+    CHECK(ui_measure_menu_text(lt_ext_row_size(c[7]), txt(c[7])) <= (float)lt_ext_prop(c[7])->dispW,
+          "%s %s: the status line inside its row's width", lang, what);
+    if (want != NULL) {
+        stripBlanks(txt(c[7]), a, sizeof(a));
+        stripBlanks(want, b, sizeof(b));
+        CHECK(strcmp(a, b) == 0, "%s %s: the line is the whole text (\"%s\", want \"%s\")", lang,
+              what, txt(c[7]), want);
+    }
+}
+
+static void testStatusFits(void)
+{
+    static const char *const kLang[UI_LANG_TABLES] = {
+        "en", "fr", "de", "it", "es", "ja", "ko", "zh", "ru-bobttz", "ru-cobra838", "pt-br"};
+    /* the lines the host gives a slot */
+    static const int kSlotLines[] = {
+        UI_STR_STATES_CKPT_ROW,      UI_STR_STATES_OFF,           UI_STR_STATES_PAUSE_FIRST,
+        UI_STR_STATES_EMPTY,         UI_STR_STATES_REFUSED_BUILD, UI_STR_STATES_REFUSED_DISC,
+        UI_STR_STATES_REFUSED_CHECK, UI_STR_STATES_SAVE_FAILED,   UI_STR_DIFF_STATES_LOCKED,
+        UI_STR_STATES_REFUSED_BUSY,
+    };
+    const int conf = lt_ext_confirm_button();
+    char what[64], want[400];
+    setEnv("TZ", "UTC");
+    tzset();
+    s_fitChecked = 0;
+    for (int lang = 0; lang < UI_LANG_TABLES; lang++) {
+        const char *ln = kLang[lang];
+        int c[4][8];
+        /* from the pause menu */
+        startMenus(1, 11);
+        ico_opt_set_ui_language(lang); /* [ui] language: the menus set it each tick */
+        int sl = pauseToStates();
+        for (int i = 0; i < UI_STATES_SLOTS; i++) {
+            cardRows(i, c[i]);
+        }
+        CHECK((int)ui_get_language() == lang, "%s: the menus are in the language (%d)", ln,
+              (int)ui_get_language());
+        const int date = c[3][6];
+        const LtProperty *st = lt_ext_prop(c[0][7]);
+        CHECK(st->dispY == ST_NOTE_ROW_Y && st->dispH == 30,
+              "%s: the status line is a note row (y %d, %d high)", ln, st->dispY, st->dispH);
+        /* the cards: the first one's capitals and picture under the header's
+           letters, each card's date above the next card */
+        float headBottom = 0.0f, top = 0.0f, bottom = 0.0f;
+        int header = -1;
+        for (int r = lt_ext_layout(sl)->first; r < c[0][0]; r++) {
+            if (lt_ext_row_text_lines(r, NULL, &bottom) > 0) {
+                header = r;
+                headBottom = bottom;
+            }
+        }
+        (void)lt_ext_row_text_lines(c[0][1], &top, NULL);
+        CHECK(header >= 0 && top >= headBottom + 4.0f &&
+                  (float)lt_ext_prop(c[0][0])->dispY >= headBottom + 4.0f,
+              "%s: slot 1 (capitals from %.1f, picture from %d) under the header (to %.1f)", ln,
+              (double)top, lt_ext_prop(c[0][0])->dispY, (double)headBottom);
+        for (int i = 0; i + 1 < UI_STATES_SLOTS; i++) {
+            s_slots[i].present = s_slots[i].loadable = 1;
+            s_slots[i].saved_at = 1700000000LL;
+        }
+        idle(40);
+        for (int i = 0; i + 1 < UI_STATES_SLOTS; i++) {
+            (void)lt_ext_row_text_lines(c[i][6], NULL, &bottom);
+            (void)lt_ext_row_text_lines(c[i + 1][1], &top, NULL);
+            CHECK(bottom > 0.0f && top >= bottom + 4.0f &&
+                      lt_ext_prop(c[i][0])->dispY + lt_ext_prop(c[i][0])->dispH / 2 <
+                          lt_ext_prop(c[i + 1][0])->dispY,
+                  "%s: slot %d (date to %.1f) above slot %d (capitals from %.1f)", ln, i + 1,
+                  (double)bottom, i + 2, (double)top);
+        }
+        moveTo(sl, 3);
+        idle(2);
+        statusFits(ln, "the note", c[0], date, ui_str(UI_STR_STATES_NOTE));
+        /* the second press: Save over slot 4, then Delete */
+        press(conf);
+        snprintf(what, sizeof(what), "press again (%s)", txt(c[3][2]));
+        CHECK(strcmp(txt(c[3][2]), ui_str(UI_STR_STATES_ACT_SAVE)) == 0 &&
+                  strcmp(txt(c[0][7]), ui_str(UI_STR_STATES_NOTE)) != 0,
+              "%s: Save asks for a second press (\"%s\")", ln, txt(c[0][7]));
+        statusFits(ln, what, c[0], date, NULL);
+        press(0x2000);
+        press(0x2000);
+        press(conf);
+        snprintf(what, sizeof(what), "press again (%s)", txt(c[3][2]));
+        CHECK(strcmp(txt(c[3][2]), ui_str(UI_STR_STATES_ACT_DELETE)) == 0 &&
+                  strcmp(txt(c[0][7]), ui_str(UI_STR_STATES_NOTE)) != 0,
+              "%s: Delete asks for a second press (\"%s\")", ln, txt(c[0][7]));
+        statusFits(ln, what, c[0], date, NULL);
+        press(0x8000);
+        CHECK(s_requests == 0, "%s: nothing was asked of the host (%d)", ln, s_requests);
+        /* a slot's own line */
+        for (unsigned k = 0; k < sizeof(kSlotLines) / sizeof(kSlotLines[0]); k++) {
+            s_slots[3].loadable = kSlotLines[k] == UI_STR_STATES_CKPT_ROW;
+            s_slots[3].refusal_str = kSlotLines[k];
+            idle(40);
+            snprintf(what, sizeof(what), "slot line %d", kSlotLines[k]);
+            const char *src = ui_str((UiStrId)kSlotLines[k]);
+            statusFits(ln, what, c[0], date, strstr(src, "%s") == NULL ? src : NULL);
+        }
+        s_slots[3].loadable = 1;
+        s_slots[3].refusal_str = 0;
+        idle(40);
+        /* a Permadeath journey's */
+        ico_difficulty_reset();
+        ico_difficulty_set_row(ICO_DIFF_PERMADEATH, 1);
+        idle(2);
+        statusFits(ln, "Permadeath", c[0], date, ui_str(UI_STR_DIFF_STATES_SAVE_LOCKED));
+        ico_difficulty_reset();
+        /* from the title */
+        startMenus(1, 11);
+        ico_opt_set_ui_language(lang); /* [ui] language: the menus set it each tick */
+        s_canSave = 0;
+        sl = continueToStates();
+        for (int i = 0; i < UI_STATES_SLOTS; i++) {
+            cardRows(i, c[i]);
+        }
+        moveTo(sl, 3);
+        idle(2);
+        statusFits(ln, "the title's hint", c[0], c[3][6], ui_str(UI_STR_STATES_TITLE_HINT));
+        snprintf(want, sizeof(want), "%s", ui_str(UI_STR_STATES_REFUSED_BUILD));
+        moveTo(sl, 2);
+        idle(2);
+        statusFits(ln, "the title, slot 3", c[0], c[3][6], want);
+    }
+    ico_opt_set_ui_language(-1);
+    ui_set_language(UI_LANG_EN);
+    CHECK(s_fitChecked == UI_LANG_TABLES * 16, "every status text was measured (%d)", s_fitChecked);
+}
+
+/* Every page's note on this disc in every language, wrapped as its row
+   letters it with the menus up (the disc's sheet geometry in force, which a
+   measure without the menus does not have): at most two lines, a third
+   would be under the screen's last line as the Save states page's was.
+   The demo's own note on the Shadows row took three in French and German,
+   and 53 notes of the Japanese, Korean and Chinese text on the Asian disc
+   while its lettering's gap was a fixed number of texels at every size
+   (menu_font.c geoGap). */
+static void testPageNotesFit(void)
+{
+    static const char *const kLang[UI_LANG_TABLES] = {
+        "en", "fr", "de", "it", "es", "ja", "ko", "zh", "ru-bobttz", "ru-cobra838", "pt-br"};
+    int checked = 0;
+    for (int lang = 0; lang < UI_LANG_TABLES; lang++) {
+        startMenus(1, 11);
+        ico_opt_set_ui_language(lang);
+        toPause();
+        idle(2);
+        CHECK((int)ui_get_language() == lang, "%s: the menus are in the language", kLang[lang]);
+        for (int pg = 0; pg < UI_PAGE_COUNT; pg++) {
+            for (int i = 0; i < 40; i++) {
+                const int str = ui_settings_page_note_str((UiSettingsPage)pg, i);
+                char buf[256];
+                if (str < 0) {
+                    continue;
+                }
+                ui_settings_wrap_note(str, buf, sizeof(buf));
+                const char *nl = strchr(buf, '\n');
+                const int more = nl != NULL && strchr(nl + 1, '\n') != NULL;
+                checked++;
+                CHECK(!more, "%s page %d note %d: at most two lines (%s)", kLang[lang], pg, str,
+                      buf);
+            }
+        }
+    }
+    ico_opt_set_ui_language(-1);
+    ui_set_language(UI_LANG_EN);
+    CHECK(checked >= UI_LANG_TABLES * 10, "the notes were found (%d)", checked);
+}
+
+/* The notes a page writes into its note row at run time, which
+   testPageNotesFit does not see (the New Game screen's, the Achievements
+   list's lines, the backup rows', the graphics countdown, the texture
+   export, the graphics driver and the touch editor), in every language with
+   the disc's lettering in force: at most two lines as the table has them
+   (a number or a name put in is no longer than its mark by more than a few
+   letters).  The graphics driver's note after a loss is longer in every
+   language and stands higher (settings.c noteRoom, settings_adapter's
+   testDriverLossNote). */
+static void testLiveNotesFit(void)
+{
+    static const int kNotes[] = {
+        UI_STR_DIFF_EASY_NOTE,
+        UI_STR_DIFF_NORMAL_NOTE,
+        UI_STR_DIFF_HARD_NOTE,
+        UI_STR_DIFF_CUSTOM_NOTE,
+        UI_STR_DIFF_CUSTOMIZE_NOTE,
+        UI_STR_DIFF_LOCKED_NOTE,
+        UI_STR_DIFF_NO_SHADOWS_NOTE,
+        UI_STR_MIRROR_SCREEN,
+        UI_STR_NEWGAME_PLUS_SCREEN,
+        UI_STR_RA_SIGN_IN_NOTE,
+        UI_STR_RA_UNAVAILABLE,
+        UI_STR_RA_GAME_NONE,
+        UI_STR_RA_GAME_LOADING,
+        UI_STR_RA_GAME_READY,
+        UI_STR_RA_GAME_UNKNOWN,
+        UI_STR_RA_GAME_FAILED,
+        UI_STR_RA_ACH_NOT_CHECKED_NOTE,
+        UI_STR_ACH_NOT_ON_DISC,
+        UI_STR_ACH_FROM_ACCOUNT,
+        UI_STR_BACKUP_CHOOSING,
+        UI_STR_BACKUP_PROGRESS,
+        UI_STR_BACKUP_NOTE,
+        UI_STR_RESTORE_CHOOSING,
+        UI_STR_RESTORE_PROGRESS,
+        UI_STR_RESTORE_READING,
+        UI_STR_RESTORE_ASK_NOTE,
+        UI_STR_RESTORE_NOTE,
+        UI_STR_GRAPHICS_API_SOFT_NOTE,
+        UI_STR_GRAPHICS_KEEP_ASK,
+        UI_STR_GRAPHICS_KEEP_WAIT,
+        UI_STR_EXPORT_TEXTURES_PROGRESS,
+        UI_STR_EXPORT_TEXTURES_NOTE,
+        UI_STR_GPU_DRIVER_NOTE,
+        UI_STR_GPU_DRIVER_FAILED,
+        UI_STR_TOUCH_EDIT_NOTE,
+        UI_STR_TOUCH_EDIT_LOCKED,
+    };
+    static const char *const kLang[UI_LANG_TABLES] = {
+        "en", "fr", "de", "it", "es", "ja", "ko", "zh", "ru-bobttz", "ru-cobra838", "pt-br"};
+    for (int lang = 0; lang < UI_LANG_TABLES; lang++) {
+        startMenus(1, 11);
+        ico_opt_set_ui_language(lang);
+        toPause();
+        idle(2);
+        for (unsigned k = 0; k < sizeof(kNotes) / sizeof(kNotes[0]); k++) {
+            char buf[512];
+            ui__settings_wrap_note(ui_str((UiStrId)kNotes[k]), 580.0f, buf, sizeof(buf));
+            const char *nl = strchr(buf, '\n');
+            CHECK(nl == NULL || strchr(nl + 1, '\n') == NULL,
+                  "%s live note %d: at most two lines (%s)", kLang[lang], kNotes[k], buf);
+        }
+    }
+    ico_opt_set_ui_language(-1);
+    ui_set_language(UI_LANG_EN);
 }
 
 /* Back from the pause menu's row returns to it with the cursor on the row;
@@ -1413,6 +1731,9 @@ int main(int argc, char **argv)
         testPauseSquare();
         testStatesKey();
         testReapplyAfterLoad();
+        testStatusFits();
+        testPageNotesFit();
+        testLiveNotesFit();
         CHECK(ico_region_select("pal") == 0, "the European region again");
         printf("settings_states_test %s: %s\n", argv[2], failures ? "failed" : "ok");
         return failures ? 1 : 0;
@@ -1432,6 +1753,9 @@ int main(int argc, char **argv)
     testPictureBox();
     testStatesKey();
     testReapplyAfterLoad();
+    testStatusFits();
+    testPageNotesFit();
+    testLiveNotesFit();
     if (failures) {
         printf("settings_states_test: %d failure(s)\n", failures);
         return 1;

@@ -1827,6 +1827,8 @@ void ico_host_message_box(const char *text, int error)
 #endif
 }
 
+void (*ico_host_exit_known_hook)(const char *why);
+
 void ico_host_fatal(const char *log_path, const char *fmt, ...)
 {
     char msg[2048];
@@ -1838,6 +1840,9 @@ void ico_host_fatal(const char *log_path, const char *fmt, ...)
     fprintf(stderr, "ico_pc: error: %s\n", msg);
     fflush(stderr);
     fflush(stdout);
+    if (ico_host_exit_known_hook != NULL) {
+        ico_host_exit_known_hook("the fatal error box"); /* not a silent exit (end_watch.h) */
+    }
 #if defined(ICO_HOST_ANDROID)
     /* the box, the log written out, then _exit: the next start is a fresh
        process (exit()'s handlers would run on this thread while SDL's Java
@@ -1881,6 +1886,26 @@ void ico_host_fatal(const char *log_path, const char *fmt, ...)
 #endif
 #endif
     exit(1);
+}
+
+void ico_host_console_text(const char *text)
+{
+#ifdef _WIN32
+    (void)text;
+#else
+    const int fd = console_fd >= 0 ? console_fd : 2;
+    size_t n = text != NULL ? strlen(text) : 0;
+
+    while (n > 0) {
+        const ssize_t w = write(fd, text, n);
+
+        if (w <= 0) {
+            break; /* nowhere left to say it */
+        }
+        text += w;
+        n -= (size_t)w;
+    }
+#endif
 }
 
 /* --- config.toml: a small TOML subset ------------------------------------ */
